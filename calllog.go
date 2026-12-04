@@ -1,0 +1,164 @@
+package main
+
+import (
+	"database/sql"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// The call log: one row per finished call, in an SQLite database at callLogPath.
+
+type callRecord struct {
+	Time      string  `json:"time"`      // when the call started, RFC 3339
+	Direction string  `json:"direction"` // in, out
+	Number    string  `json:"number"`
+	Result    string  `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
+	Detail    string  `json:"detail,omitempty"`
+	Seconds   float64 `json:"seconds"`           // connected time
+	User      string  `json:"user,omitempty"`    // who placed or answered the call on the web
+	Message   string  `json:"message,omitempty"` // the recording an incoming call left
+}
+
+// callerNumber turns a caller URI into the number part.
+func callerNumber(uri string) string {
+	n := strings.TrimPrefix(strings.TrimPrefix(uri, "sip:"), "tel:")
+	n, _, _ = strings.Cut(n, "@")
+	n, _, _ = strings.Cut(n, ";")
+	return n
+}
+
+// trackCalls logs the previous call once it's no longer the current one.
+func (p *Phone) trackCalls() {
+	if p.lastCall != nil && p.lastCall != p.call {
+		logCall(p.lastCall, time.Now())
+	}
+	p.lastCall = p.call
+}
+
+func recordFor(c *Call, end time.Time) callRecord {
+	r := callRecord{Time: c.started.Format(time.RFC3339), Detail: c.endDetail}
+	if !c.connectedAt.IsZero() {
+		r.Seconds = end.Sub(c.connectedAt).Round(time.Second).Seconds()
+	}
+	if c.outgoing {
+		r.Direction, r.Number, r.User = "out", c.number, c.user
+		switch {
+		case !c.connectedAt.IsZero():
+			r.Result, r.Detail = "answered", ""
+		case c.endDetail == "cancelled":
+			r.Result, r.Detail = "cancelled", ""
+		default:
+			r.Result = "not answered"
+		}
+		return r
+	}
+	r.Direction, r.Number, r.Detail = "in", callerNumber(c.caller), ""
+	vm, _ := c.flow.(*Voicemail)
+	switch {
+	case c.connectedAt.IsZero():
+		r.Result = "missed"
+	case c.user != "":
+		r.Result, r.User = "answered", c.user
+	case vm != nil && vm.saved != "":
+		r.Result, r.Message = "message", vm.saved
+	default:
+		r.Result = "no message"
+	}
+	return r
+}
+
+func logCall(c *Call, end time.Time) {
+	if c.started.IsZero() {
+		return
+	}
+	d, err := callDB()
+	if err != nil {
+		log.Printf("call log: %v", err)
+		return
+	}
+	insertCall(d, recordFor(c, end))
+}
+
+func insertCall(d *sql.DB, r callRecord) {
+	_, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Time, r.Direction, r.Number, r.Result, r.Detail, r.Seconds, r.User, r.Message)
+	if err != nil {
+		log.Printf("call log: %v", err)
+	}
+}
+
+// readCallLog returns up to limit records, newest first.
+func readCallLog(limit int) []callRecord {
+	d, err := callDB()
+	if err != nil {
+		log.Printf("call log: %v", err)
+		return nil
+	}
+	rows, err := d.Query(`SELECT time, direction, number, result, detail, seconds, user, message
+		FROM calls ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		log.Printf("call log: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []callRecord
+	for rows.Next() {
+		var r callRecord
+		if err := rows.Scan(&r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message); err != nil {
+			log.Printf("call log: %v", err)
+			return out
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+var (
+	dbMu   sync.Mutex
+	db     *sql.DB
+	dbPath string
+)
+
+// callDB opens (creating if needed) the call log database at callLogPath.
+func callDB() (*sql.DB, error) {
+	dbMu.Lock()
+	defer dbMu.Unlock()
+	if db != nil && dbPath == callLogPath {
+		return db, nil
+	}
+	if db != nil {
+		db.Close()
+		db = nil
+	}
+	if err := os.MkdirAll(filepath.Dir(callLogPath), 0o755); err != nil {
+		return nil, err
+	}
+	d, err := sql.Open("sqlite", "file:"+callLogPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, err
+	}
+	d.SetMaxOpenConns(1)
+	_, err = d.Exec(`CREATE TABLE IF NOT EXISTS calls (
+		id        INTEGER PRIMARY KEY,
+		time      TEXT NOT NULL,
+		direction TEXT NOT NULL,
+		number    TEXT NOT NULL,
+		result    TEXT NOT NULL,
+		detail    TEXT NOT NULL DEFAULT '',
+		seconds   REAL NOT NULL DEFAULT 0,
+		user      TEXT NOT NULL DEFAULT '',
+		message   TEXT NOT NULL DEFAULT ''
+	)`)
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	db, dbPath = d, callLogPath
+	return db, nil
+}

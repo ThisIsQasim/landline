@@ -20,12 +20,13 @@ All settings come from the environment.
 | `SIP_DIGEST_USERNAME` | `SIP_USERNAME` | User name for digest authentication |
 | `PROXY_PORT` | `5060` | SIP proxy port |
 | `SIP_PORT` | `5060` | Local SIP port |
-| `RTP_PORT` | `4000` | Local audio port |
+| `RTP_PORTS` | `10000-20000` | Local audio ports; each call takes the next free one, wrapping around |
 | `SIP_DOMAIN` | required | SIP domain |
 | `USER_AGENT` | `landline/1.0` | User-Agent header on SIP requests |
 | `REGISTER_EXPIRES` | `600` | Registration time requested, in seconds |
 | `REGISTER_RETRY` | `30s` | Wait before retrying a failed renewal |
-| `RING_FOR` | `3s` | Ring time before answering |
+| `RING_FOR` | `3s` | Ring time before the voicemail answers |
+| `BROWSER_RING` | `20s` | Ring time before the voicemail answers while a web page is open to answer |
 | `PROMPTS_DIR` | `/data/prompts` | Prompt audio |
 | `MESSAGES_DIR` | `/data/messages` | Saved recordings |
 | `VOICEMAIL_PIN` | none | Owner PIN for message playback |

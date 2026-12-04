@@ -47,13 +47,13 @@ func TestSDPTelephoneEvent(t *testing.T) {
 	if o == nil || dtmfPT(o) != 101 {
 		t.Fatalf("dtmf pt: %+v", o)
 	}
-	sdp := buildSDP("1", 8, 101)
-	for _, want := range []string{"m=audio 4000 RTP/AVP 8 101\r\n", "a=rtpmap:101 telephone-event/8000\r\n"} {
+	sdp := buildSDP("1", 10000, 8, 101)
+	for _, want := range []string{"m=audio 10000 RTP/AVP 8 101\r\n", "a=rtpmap:101 telephone-event/8000\r\n"} {
 		if !bytes.Contains([]byte(sdp), []byte(want)) {
 			t.Errorf("answer missing %q:\n%s", want, sdp)
 		}
 	}
-	if got := buildSDP("1", 8, -1); bytes.Contains([]byte(got), []byte("telephone-event")) {
+	if got := buildSDP("1", 10000, 8, -1); bytes.Contains([]byte(got), []byte("telephone-event")) {
 		t.Error("telephone-event offered without being asked for")
 	}
 }
@@ -71,6 +71,7 @@ func setupDirs(t *testing.T) {
 	dir := t.TempDir()
 	promptsDir = filepath.Join(dir, "prompts")
 	messagesDir = filepath.Join(dir, "messages")
+	callLogPath = filepath.Join(dir, "calls.db")
 	voicemailPIN = ""
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)

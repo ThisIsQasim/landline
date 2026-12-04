@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -46,6 +45,7 @@ type Voicemail struct {
 	recStart    time.Time
 	pin         []byte
 	pinDeadline time.Time
+	saved       string // file name of the message left, if any
 }
 
 func newVoicemail(caller string) *Voicemail {
@@ -177,8 +177,7 @@ func (v *Voicemail) save() {
 		v.rec = nil
 		return
 	}
-	caller := strings.TrimPrefix(strings.TrimPrefix(v.caller, "sip:"), "tel:")
-	caller, _, _ = strings.Cut(caller, "@")
+	caller := callerNumber(v.caller)
 	name := fmt.Sprintf("%s-%s.wav", time.Now().Format("20060102-150405"), unsafeChars.ReplaceAllString(caller, "_"))
 	path := filepath.Join(messagesDir, name)
 	if err := os.MkdirAll(messagesDir, 0o755); err != nil {
@@ -189,6 +188,7 @@ func (v *Voicemail) save() {
 		log.Printf("can't save message: %v", err)
 		return
 	}
+	v.saved = name
 	log.Printf("message saved: %s (%.1fs)", path, float64(len(v.rec))/8000)
 	v.rec = nil
 }

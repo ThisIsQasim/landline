@@ -1,14 +1,17 @@
 # Generates greeting.alaw (raw G.711 A-law, 8 kHz mono) from text with Piper.
 # Runs inside a python:3.12-slim container and writes the audio to stdout:
 #
-#   sudo docker run --rm -i python:3.12-slim sh -s -- "Your message." \
+#   sudo docker run --rm -i python:3.12-slim sh -s -- "Your message." [voice] \
 #     < scripts/make-greeting.sh > greeting.alaw
+#
+# The voice defaults to en_US-lessac-medium; any Piper voice name works.
 set -e
 TEXT="${1:-Hello, you have reached this number. This call is being answered automatically. Please try again later. Goodbye.}"
+VOICE="${2:-en_US-lessac-medium}"
 pip install -q piper-tts >/dev/null 2>&1
 cd /tmp
-python3 -m piper.download_voices en_US-lessac-medium >/dev/null 2>&1
-printf '%s\n' "$TEXT" | python3 -m piper -m en_US-lessac-medium.onnx -f msg.wav >/dev/null 2>&1
+python3 -m piper.download_voices "$VOICE" >/dev/null 2>&1
+printf '%s\n' "$TEXT" | python3 -m piper -m "$VOICE.onnx" -f msg.wav >/dev/null 2>&1
 python3 - <<'PY'
 import audioop, wave, sys
 w = wave.open("/tmp/msg.wav")

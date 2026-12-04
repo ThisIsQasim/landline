@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// testPhone is a phone on localhost with an incoming call ringing, its SIP
+// replies going to a socket nobody reads.
+func testPhone(t *testing.T, watchers int32) (*Phone, *Call) {
+	t.Helper()
+	setupDirs(t)
+	oldIP, oldSrc, oldMin, oldMax := localIP, sourceIP, rtpMin, rtpMax
+	t.Cleanup(func() { localIP, sourceIP, rtpMin, rtpMax = oldIP, oldSrc, oldMin, oldMax })
+	localIP, sourceIP = "127.0.0.1", "127.0.0.1"
+	rtpMin, rtpMax = 42000, 42999
+
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close(); sink.Close() })
+
+	p := &Phone{conn: conn, contact: "<sip:me@127.0.0.1>", ringFor: 3 * time.Second}
+	p.watchers.Store(watchers)
+	m, err := parseMsg([]byte(strings.ReplaceAll(testInvite, "10.9.9.9", "127.0.0.1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.onInvite(m, sink.LocalAddr().(*net.UDPAddr), nil)
+	if p.call == nil {
+		t.Fatal("no call after INVITE")
+	}
+	t.Cleanup(func() {
+		if p.call != nil {
+			p.call.stopAudio()
+		}
+	})
+	return p, p.call
+}
+
+func TestRingsLongerWithPageOpen(t *testing.T) {
+	_, c := testPhone(t, 0)
+	if d := time.Until(c.answerAt); d > 3*time.Second {
+		t.Fatalf("no page open: voicemail answers in %s, want 3s", d)
+	}
+	_, c = testPhone(t, 1)
+	if d := time.Until(c.answerAt); d < 19*time.Second {
+		t.Fatalf("page open: voicemail answers in %s, want 20s", d)
+	}
+}
+
+func TestAnswerFromWeb(t *testing.T) {
+	p, c := testPhone(t, 1)
+	if s := p.lineNow(); s.State != "ringing" || s.Number != "anonymous" || s.ID != "abc@x" {
+		t.Fatalf("line %+v", s)
+	}
+	var events []string
+	notify := func(state, detail string) { events = append(events, state) }
+	b := newBridge()
+	got, err := p.pickUp(b, notify, "Ann")
+	if err != nil || got != c {
+		t.Fatalf("pickUp: %v", err)
+	}
+	if c.state != "answered" || c.flow != Flow(b) || c.media == nil {
+		t.Fatalf("call state %q, flow %T", c.state, c.flow)
+	}
+	if len(events) != 1 || events[0] != "connected" {
+		t.Fatalf("events %v", events)
+	}
+	if s := p.lineNow(); s.State != "answered" || s.User != "Ann" {
+		t.Fatalf("line %+v", s)
+	}
+	if _, err := p.pickUp(newBridge(), nil, "Bob"); err == nil || !strings.Contains(err.Error(), "Ann already answered") {
+		t.Fatalf("second pickUp: %v", err)
+	}
+	if r := recordFor(c, time.Now()); r.Result != "answered" || r.User != "Ann" || r.Direction != "in" {
+		t.Fatalf("log record %+v", r)
+	}
+}
+
+func TestTakeOverFromVoicemail(t *testing.T) {
+	p, c := testPhone(t, 0)
+	p.answer(c) // the voicemail answers, as tick does when the ring time is up
+	vm, ok := c.flow.(*Voicemail)
+	if !ok {
+		t.Fatalf("flow %T, want the voicemail", c.flow)
+	}
+	if s := p.lineNow(); s.State != "voicemail" {
+		t.Fatalf("line %+v", s)
+	}
+	vm.state, vm.rec = stRecording, make([]byte, 8000*5) // mid-message
+	b := newBridge()
+	if _, err := p.pickUp(b, nil, "Ann"); err != nil {
+		t.Fatal(err)
+	}
+	c.media.mu.Lock()
+	flow := c.media.flow
+	c.media.mu.Unlock()
+	if flow != Flow(b) {
+		t.Fatalf("media still plays %T", flow)
+	}
+	c.stopAudio() // must not save the voicemail's half-recorded message
+	if vm.saved != "" {
+		t.Fatalf("dropped message was saved as %s", vm.saved)
+	}
+	if r := recordFor(c, time.Now()); r.Result != "answered" || r.Message != "" {
+		t.Fatalf("log record %+v", r)
+	}
+}
+
+func TestSendToVoicemail(t *testing.T) {
+	p, c := testPhone(t, 1)
+	p.sendToVoicemail("Ann")
+	if time.Until(c.answerAt) > 0 {
+		t.Fatal("the voicemail doesn't answer now")
+	}
+	p.tick()
+	if _, ok := c.flow.(*Voicemail); !ok || c.state != "answered" {
+		t.Fatalf("state %q, flow %T", c.state, c.flow)
+	}
+	if _, err := p.pickUp(newBridge(), nil, "Ann"); err != nil {
+		t.Fatalf("can't take it over afterwards: %v", err)
+	}
+}
+
+func TestLineStream(t *testing.T) {
+	f := newFakeOIDC(t, "Ann")
+	ui := httptest.NewServer(nil)
+	defer ui.Close()
+	p := &Phone{}
+	setupWeb(t, f, ui, p)
+	client := signIn(t, ui)
+
+	resp, err := client.Get(ui.URL + "/api/line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content type %q", ct)
+	}
+	events := make(chan lineState)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				var s lineState
+				_ = json.Unmarshal([]byte(data), &s)
+				events <- s
+			}
+		}
+		close(events)
+	}()
+	next := func() lineState {
+		t.Helper()
+		select {
+		case s := <-events:
+			return s
+		case <-time.After(5 * time.Second):
+			t.Fatal("no event")
+		}
+		return lineState{}
+	}
+	if s := next(); s.State != "idle" {
+		t.Fatalf("first event %+v", s)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for p.watchers.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p.watchers.Load() != 1 {
+		t.Fatalf("watchers %d, want 1", p.watchers.Load())
+	}
+	p.onLine(lineState{ID: "x", State: "ringing", Number: "03000000123"})
+	if s := next(); s.State != "ringing" || s.Number != "03000000123" {
+		t.Fatalf("ringing event %+v", s)
+	}
+
+	// Pages need a signed-in session.
+	r2, err := ui.Client().Get(ui.URL + "/api/line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != 401 {
+		t.Fatalf("signed out: %d, want 401", r2.StatusCode)
+	}
+}

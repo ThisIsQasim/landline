@@ -1,0 +1,609 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+//go:embed web
+var webFiles embed.FS
+
+const (
+	sessionCookie = "phone_session"
+	loginCookie   = "phone_login"
+	sessionTTL    = 12 * time.Hour
+)
+
+type session struct {
+	Sub  string `json:"sub"`
+	Name string `json:"name"`
+	Exp  int64  `json:"exp"`
+}
+
+type loginState struct {
+	State    string `json:"state"`
+	Nonce    string `json:"nonce"`
+	Verifier string `json:"verifier"`
+	Exp      int64  `json:"exp"`
+}
+
+type webServer struct {
+	phone  *Phone
+	oidc   *oidcProvider
+	key    []byte
+	secure bool   // set Secure on cookies (PUBLIC_URL is https)
+	origin string // scheme://host of PUBLIC_URL, for WebSocket origin checks
+
+	lineMu   sync.Mutex
+	line     lineState               // the latest, for pages that open later
+	lineSubs map[chan lineState]bool // open pages
+}
+
+func startWeb(p *Phone) *http.Server {
+	srv := &http.Server{
+		Addr:              ":" + strconv.Itoa(httpPort),
+		Handler:           webHandler(p),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.Printf("web UI on port %d for %s", httpPort, publicURL)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("web server: %v", err)
+		}
+	}()
+	return srv
+}
+
+// webHandler builds the UI and API from the web settings.
+func webHandler(p *Phone) http.Handler {
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Host == "" {
+		log.Fatalf("PUBLIC_URL %q is not a URL", publicURL)
+	}
+	base := strings.TrimSuffix(publicURL, "/")
+	ws := &webServer{
+		phone:  p,
+		oidc:   newOIDC(oidcIssuer, oidcClientID, oidcClientSecret, base+"/auth/callback"),
+		key:    []byte(sessionKey),
+		secure: u.Scheme == "https",
+		origin: u.Scheme + "://" + u.Host,
+	}
+	ws.line = lineState{State: "idle"}
+	ws.lineSubs = map[chan lineState]bool{}
+	if p != nil {
+		p.onLine = ws.publishLine
+	}
+	static, _ := fs.Sub(webFiles, "web")
+	mux := http.NewServeMux()
+	mux.Handle("GET /", staticCache(http.FileServerFS(static)))
+	mux.HandleFunc("GET /auth/login", ws.login)
+	mux.HandleFunc("GET /auth/callback", ws.callback)
+	mux.HandleFunc("POST /auth/logout", ws.logout)
+	mux.HandleFunc("GET /api/me", ws.auth(ws.me))
+	mux.HandleFunc("GET /api/messages", ws.auth(ws.listMessages))
+	mux.HandleFunc("GET /api/messages/{id}", ws.auth(ws.getMessage))
+	mux.HandleFunc("DELETE /api/messages/{id}", ws.auth(ws.sameOrigin(ws.deleteMessage)))
+	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
+	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
+	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
+	mux.HandleFunc("POST /api/line/voicemail", ws.auth(ws.sameOrigin(ws.toVoicemail)))
+	return securityHeaders(mux)
+}
+
+func init() { _ = mime.AddExtensionType(".webmanifest", "application/manifest+json") }
+
+// staticCache keeps hashed build assets for a year and makes everything else
+// (the page, service worker, manifest) revalidate, so updates show up.
+func staticCache(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hd := w.Header()
+		hd.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "+
+			"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		hd.Set("X-Content-Type-Options", "nosniff")
+		hd.Set("Referrer-Policy", "same-origin")
+		hd.Set("Permissions-Policy", "microphone=(self)")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// ---- login ---------------------------------------------------------------
+
+func (ws *webServer) setCookie(w http.ResponseWriter, name, value, path string, maxAge time.Duration) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: int(maxAge.Seconds()),
+		HttpOnly: true, Secure: ws.secure, SameSite: http.SameSiteLaxMode})
+}
+
+func (ws *webServer) clearCookie(w http.ResponseWriter, name, path string) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: path, MaxAge: -1,
+		HttpOnly: true, Secure: ws.secure, SameSite: http.SameSiteLaxMode})
+}
+
+func (ws *webServer) login(w http.ResponseWriter, r *http.Request) {
+	st := loginState{State: randToken(), Nonce: randToken(), Verifier: randToken(),
+		Exp: time.Now().Add(10 * time.Minute).Unix()}
+	u, err := ws.oidc.authURL(r.Context(), st.State, st.Nonce, st.Verifier)
+	if err != nil {
+		log.Printf("login: %v", err)
+		http.Error(w, "The sign-in service is unavailable.", http.StatusBadGateway)
+		return
+	}
+	v, _ := sign(ws.key, st)
+	ws.setCookie(w, loginCookie, v, "/auth", 10*time.Minute)
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+func (ws *webServer) callback(w http.ResponseWriter, r *http.Request) {
+	var st loginState
+	c, err := r.Cookie(loginCookie)
+	if err != nil || unsign(ws.key, c.Value, &st) != nil || time.Now().Unix() > st.Exp {
+		http.Error(w, "Sign-in expired. Please start again.", http.StatusBadRequest)
+		return
+	}
+	ws.clearCookie(w, loginCookie, "/auth")
+	q := r.URL.Query()
+	if e := q.Get("error"); e != "" {
+		log.Printf("login: provider returned %s", e)
+		http.Error(w, "Sign-in was not completed.", http.StatusForbidden)
+		return
+	}
+	if q.Get("state") != st.State || q.Get("code") == "" {
+		http.Error(w, "Sign-in failed. Please start again.", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	claims, err := ws.oidc.exchange(ctx, q.Get("code"), st.Verifier, st.Nonce)
+	if err != nil {
+		log.Printf("login: %v", err)
+		http.Error(w, "Sign-in failed.", http.StatusForbidden)
+		return
+	}
+	name := claims.Name
+	for _, alt := range []string{claims.PreferredUsername, claims.Email, claims.Sub} {
+		if name == "" {
+			name = alt
+		}
+	}
+	s := session{Sub: claims.Sub, Name: name, Exp: time.Now().Add(sessionTTL).Unix()}
+	v, _ := sign(ws.key, s)
+	ws.setCookie(w, sessionCookie, v, "/", sessionTTL)
+	log.Printf("web login: %s", name)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (ws *webServer) logout(w http.ResponseWriter, r *http.Request) {
+	ws.clearCookie(w, sessionCookie, "/")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (ws *webServer) session(r *http.Request) *session {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return nil
+	}
+	var s session
+	if unsign(ws.key, c.Value, &s) != nil || time.Now().Unix() > s.Exp {
+		return nil
+	}
+	return &s
+}
+
+func (ws *webServer) auth(h func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := ws.session(r)
+		if s == nil {
+			http.Error(w, "not signed in", http.StatusUnauthorized)
+			return
+		}
+		h(w, r, s)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (ws *webServer) me(w http.ResponseWriter, r *http.Request, s *session) {
+	writeJSON(w, map[string]any{"name": s.Name})
+}
+
+// ---- messages ------------------------------------------------------------
+
+var messageName = regexp.MustCompile(`^(\d{8}-\d{6})-([A-Za-z0-9+._-]+)\.wav$`)
+
+type messageInfo struct {
+	ID      string  `json:"id"`
+	Time    string  `json:"time"`
+	Caller  string  `json:"caller"`
+	Seconds float64 `json:"seconds"`
+}
+
+func (ws *webServer) listMessages(w http.ResponseWriter, r *http.Request, s *session) {
+	list := []messageInfo{}
+	for _, f := range listMessages() {
+		name := filepath.Base(f)
+		m := messageName.FindStringSubmatch(name)
+		info, err := os.Stat(f)
+		if m == nil || err != nil {
+			continue
+		}
+		t, err := time.ParseInLocation("20060102-150405", m[1], time.Local)
+		if err != nil {
+			continue
+		}
+		list = append(list, messageInfo{ID: name, Time: t.Format(time.RFC3339), Caller: m[2],
+			Seconds: float64(max(info.Size()-58, 0)) / 8000})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID > list[j].ID }) // newest first
+	writeJSON(w, list)
+}
+
+// deleteMessage removes a recording. The call log keeps its entry.
+func (ws *webServer) deleteMessage(w http.ResponseWriter, r *http.Request, s *session) {
+	id := r.PathValue("id")
+	if !messageName.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	if err := os.Remove(filepath.Join(messagesDir, id)); err != nil {
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		log.Printf("delete message: %v", err)
+		http.Error(w, "could not delete the message", http.StatusInternalServerError)
+		return
+	}
+	log.Printf("web: %s deleted message %s", s.Name, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sameOrigin refuses requests sent from other sites, for anything that
+// changes state.
+func (ws *webServer) sameOrigin(h func(http.ResponseWriter, *http.Request, *session)) func(http.ResponseWriter, *http.Request, *session) {
+	return func(w http.ResponseWriter, r *http.Request, s *session) {
+		if r.Header.Get("Origin") != ws.origin {
+			http.Error(w, "bad origin", http.StatusForbidden)
+			return
+		}
+		h(w, r, s)
+	}
+}
+
+// getMessage serves a recording as 16-bit PCM WAV, which every browser plays.
+func (ws *webServer) getMessage(w http.ResponseWriter, r *http.Request, s *session) {
+	id := r.PathValue("id")
+	if !messageName.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	audio, err := readAlawWAV(filepath.Join(messagesDir, id))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, id, time.Time{}, bytes.NewReader(pcmWAV(audio)))
+}
+
+func pcmWAV(alaw []byte) []byte {
+	var b bytes.Buffer
+	le := binary.LittleEndian
+	w := func(v any) { _ = binary.Write(&b, le, v) }
+	b.WriteString("RIFF")
+	w(uint32(36 + 2*len(alaw)))
+	b.WriteString("WAVEfmt ")
+	w(uint32(16))
+	w(uint16(1))     // PCM
+	w(uint16(1))     // mono
+	w(uint32(8000))  // sample rate
+	w(uint32(16000)) // byte rate
+	w(uint16(2))     // block align
+	w(uint16(16))    // bits per sample
+	b.WriteString("data")
+	w(uint32(2 * len(alaw)))
+	for _, a := range alaw {
+		w(alawToLinear(a))
+	}
+	return b.Bytes()
+}
+
+// ---- calls ---------------------------------------------------------------
+
+// callLog lists recent calls, newest first.
+func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session) {
+	list := readCallLog(500)
+	if list == nil {
+		list = []callRecord{}
+	}
+	writeJSON(w, list)
+}
+
+// Bridge connects an outgoing call's audio to the browser. The browser sends
+// and receives 16-bit little-endian PCM at 8 kHz in 20 ms frames.
+type Bridge struct {
+	in   chan []byte // A-law from the browser, to send
+	out  chan []byte // PCM to the browser
+	gone atomic.Bool // the browser has left
+}
+
+func newBridge() *Bridge {
+	return &Bridge{in: make(chan []byte, 16), out: make(chan []byte, 50)}
+}
+
+// push queues a frame from the browser. Under network jitter the queue is
+// kept short so the delay doesn't build up.
+func (b *Bridge) push(pcm []byte) {
+	a := make([]byte, len(pcm)/2)
+	for i := range a {
+		a[i] = linearToAlaw(int16(binary.LittleEndian.Uint16(pcm[2*i:])))
+	}
+	for len(b.in) > 8 {
+		select {
+		case <-b.in:
+		default:
+		}
+	}
+	select {
+	case b.in <- a:
+	default:
+	}
+}
+
+func (b *Bridge) next() []byte {
+	select {
+	case a := <-b.in:
+		return a
+	default:
+		return nil
+	}
+}
+
+func (b *Bridge) audio(p []byte) {
+	pcm := make([]byte, 2*len(p))
+	for i, a := range p {
+		binary.LittleEndian.PutUint16(pcm[2*i:], uint16(alawToLinear(a)))
+	}
+	select {
+	case b.out <- pcm:
+	default:
+	}
+}
+
+func (b *Bridge) key(byte)       {}
+func (b *Bridge) close()         {}
+func (b *Bridge) Finished() bool { return b.gone.Load() }
+
+type callCommand struct {
+	Type   string `json:"type"` // dial, answer, hangup, key
+	Number string `json:"number"`
+	Key    string `json:"key"`
+}
+
+// call runs one browser call over a WebSocket: JSON commands and events as
+// text messages, audio as binary messages.
+func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
+	if r.Header.Get("Origin") != ws.origin {
+		http.Error(w, "bad origin", http.StatusForbidden)
+		return
+	}
+	conn, err := wsUpgrade(w, r)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	bridge := newBridge()
+	events := make(chan string, 16)
+	send := func(v map[string]string) {
+		b, _ := json.Marshal(v)
+		select {
+		case events <- string(b):
+		default:
+		}
+	}
+	notify := func(state, detail string) { send(map[string]string{"type": "state", "state": state, "detail": detail}) }
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { // writer
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			case e := <-events:
+				if conn.WriteText(e) != nil {
+					return
+				}
+			case pcm := <-bridge.out:
+				if conn.WriteBinary(pcm) != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	var call *Call
+	for {
+		op, data, err := conn.Read()
+		if err != nil {
+			break
+		}
+		if op == wsBinary {
+			if call != nil && len(data) == 2*chunkSize {
+				bridge.push(data)
+			}
+			continue
+		}
+		var cmd callCommand
+		if json.Unmarshal(data, &cmd) != nil {
+			continue
+		}
+		switch cmd.Type {
+		case "dial":
+			if call != nil {
+				continue
+			}
+			var dialErr error
+			ws.phone.do(func() {
+				if call, dialErr = ws.phone.dial(cmd.Number, bridge, notify); call != nil {
+					call.user = s.Name
+				}
+			})
+			if dialErr != nil {
+				send(map[string]string{"type": "state", "state": "ended", "detail": dialErr.Error()})
+				continue
+			}
+			log.Printf("web: %s is calling %s", s.Name, cmd.Number)
+		case "answer":
+			if call != nil {
+				continue
+			}
+			var err error
+			ws.phone.do(func() { call, err = ws.phone.pickUp(bridge, notify, s.Name) })
+			if err != nil {
+				send(map[string]string{"type": "state", "state": "ended", "detail": err.Error()})
+			}
+		case "hangup":
+			ws.hangup(call)
+		case "key":
+			if len(cmd.Key) == 1 && call != nil {
+				k := cmd.Key[0]
+				ws.phone.do(func() {
+					if ws.phone.call == call && call.media != nil {
+						call.media.SendKey(k)
+					}
+				})
+			}
+		}
+	}
+	bridge.gone.Store(true)
+	ws.hangup(call)
+	close(done)
+	wg.Wait()
+}
+
+// hangup ends call if it's still the phone's current call.
+func (ws *webServer) hangup(call *Call) {
+	if call == nil {
+		return
+	}
+	ws.phone.do(func() {
+		if ws.phone.call == call && call.state != "ended" {
+			ws.phone.hangup()
+		}
+	})
+}
+
+// ---- the line -------------------------------------------------------------
+
+// publishLine passes a line state change to every open page. It runs on the
+// phone's loop, so it never waits on a slow page: one that falls behind
+// skips to the latest state.
+func (ws *webServer) publishLine(s lineState) {
+	ws.lineMu.Lock()
+	defer ws.lineMu.Unlock()
+	ws.line = s
+	for ch := range ws.lineSubs {
+		select {
+		case <-ch: // drop a state the page hasn't taken yet
+		default:
+		}
+		ch <- s
+	}
+}
+
+// watchLine streams the line state to a page as server-sent events: the
+// current state first, then every change.
+func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *session) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	ch := make(chan lineState, 1)
+	ws.lineMu.Lock()
+	ws.lineSubs[ch] = true
+	ch <- ws.line
+	ws.lineMu.Unlock()
+	if ws.phone != nil {
+		ws.phone.watchers.Add(1)
+		defer ws.phone.watchers.Add(-1)
+	}
+	defer func() {
+		ws.lineMu.Lock()
+		delete(ws.lineSubs, ch)
+		ws.lineMu.Unlock()
+	}()
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	// A comment now and then keeps proxies from closing an idle stream, and
+	// notices a page that went away.
+	keepalive := time.NewTicker(25 * time.Second)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case st := <-ch:
+			b, _ := json.Marshal(st)
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+				return
+			}
+		case <-keepalive.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+		}
+		flusher.Flush()
+	}
+}
+
+// toVoicemail has the voicemail answer the ringing call now.
+func (ws *webServer) toVoicemail(w http.ResponseWriter, r *http.Request, s *session) {
+	if ws.phone != nil {
+		ws.phone.do(func() { ws.phone.sendToVoicemail(s.Name) })
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

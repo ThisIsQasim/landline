@@ -1,0 +1,109 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"time"
+)
+
+// Answering incoming calls from the web UI. Open pages watch the line: they
+// ring while a call rings, and can answer it, send it to voicemail, or take
+// it over from the voicemail while the caller is listening to the greeting
+// or leaving a message.
+
+// browserRing is how long a call rings before the voicemail answers it while
+// a web page is open to answer it; otherwise the voicemail answers after
+// ringFor.
+var browserRing = 20 * time.Second
+
+// lineState is what open pages are told about the incoming call.
+type lineState struct {
+	ID     string `json:"id,omitempty"` // tells calls apart
+	State  string `json:"state"`        // idle, ringing, voicemail, answered
+	Number string `json:"number,omitempty"`
+	User   string `json:"user,omitempty"` // who answered
+}
+
+func (p *Phone) lineNow() lineState {
+	c := p.call
+	if c == nil || c.outgoing || c.state == "ended" {
+		return lineState{State: "idle"}
+	}
+	s := lineState{ID: c.callID, Number: callerNumber(c.caller)}
+	switch {
+	case c.state == "ringing":
+		s.State = "ringing"
+	case c.user != "":
+		s.State, s.User = "answered", c.user
+	default:
+		s.State = "voicemail"
+	}
+	return s
+}
+
+// publish tells open pages when the line state changes.
+func (p *Phone) publish() {
+	s := p.lineNow()
+	if s == p.line {
+		return
+	}
+	p.line = s
+	if p.onLine != nil {
+		p.onLine(s)
+	}
+}
+
+// ringTime is how long an incoming call rings before the voicemail answers.
+func (p *Phone) ringTime() time.Duration {
+	if p.watchers.Load() > 0 {
+		return max(p.ringFor, browserRing)
+	}
+	return p.ringFor
+}
+
+// pickUp answers the incoming call for a web user, with its audio connected
+// to flow: a ringing call is answered, and one the voicemail answered is
+// taken over from it, dropping any message being recorded.
+func (p *Phone) pickUp(flow Flow, notify func(state, detail string), user string) (*Call, error) {
+	c := p.call
+	if c == nil || c.outgoing || c.state == "ended" {
+		return nil, errors.New("there's no call to answer")
+	}
+	if c.user != "" {
+		return nil, fmt.Errorf("%s already answered", c.user)
+	}
+	switch c.state {
+	case "ringing":
+		c.flow = flow
+		p.answer(c)
+		if c.state == "ended" {
+			return nil, errors.New("couldn't answer the call")
+		}
+		log.Printf("web: %s answered the call", user)
+	default: // the voicemail has it
+		if c.media == nil || c.media.Finished(0) {
+			return nil, errors.New("the call is ending")
+		}
+		if vm, ok := c.flow.(*Voicemail); ok && vm.state == stRecording {
+			log.Print("message being recorded dropped")
+		}
+		c.media.SetFlow(flow)
+		c.flow = flow
+		log.Printf("web: %s took the call over from the voicemail", user)
+	}
+	c.user, c.notify = user, notify
+	c.report("connected", "")
+	p.publish()
+	return c, nil
+}
+
+// sendToVoicemail has the voicemail answer a ringing call now.
+func (p *Phone) sendToVoicemail(user string) {
+	c := p.call
+	if c == nil || c.outgoing || c.state != "ringing" {
+		return
+	}
+	log.Printf("web: %s sent the call to voicemail", user)
+	c.answerAt = time.Now()
+}

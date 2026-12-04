@@ -3,3 +3,4 @@
 *.log
 prompts/
 messages/
+ui/node_modules/

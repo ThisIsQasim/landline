@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,7 +21,8 @@ var (
 
 	proxyPort  = 5060
 	sipPort    = 5060
-	rtpPort    = 4000
+	rtpMin     = 10000 // audio ports, used in turn as a ring
+	rtpMax     = 20000
 	domain     string
 	userAgent  = "landline/1.0"
 	regExpires = 600              // seconds
@@ -30,7 +32,17 @@ var (
 
 	promptsDir   = "/data/prompts"
 	messagesDir  = "/data/messages"
+	callLogPath  = "/data/calls.db"
 	voicemailPIN string // owner PIN; empty disables message playback
+
+	// Web UI, served only when PUBLIC_URL is set; it then needs the OIDC
+	// settings and SESSION_KEY; OIDC_CLIENT_SECRET is optional (without it the
+	// provider must sign ID tokens with RS256). Everyone who can sign in may
+	// use it all: who can sign in is set by the provider's application bindings.
+	publicURL                    string
+	httpPort                     = 8080
+	oidcIssuer, oidcClientID     string
+	oidcClientSecret, sessionKey string
 
 	maxRecording = 3 * time.Minute
 	minRecording = time.Second // shorter recordings aren't saved
@@ -48,21 +60,35 @@ func loadConfig() {
 
 	envInt("PROXY_PORT", &proxyPort)
 	envInt("SIP_PORT", &sipPort)
-	envInt("RTP_PORT", &rtpPort)
+	envPortRange("RTP_PORTS", &rtpMin, &rtpMax)
 	domain = mustEnv("SIP_DOMAIN")
 	envString("USER_AGENT", &userAgent)
 	envInt("REGISTER_EXPIRES", &regExpires)
 	envDuration("REGISTER_RETRY", &regRetry)
 
 	envDuration("RING_FOR", &ringFor)
+	envDuration("BROWSER_RING", &browserRing)
 
 	envString("PROMPTS_DIR", &promptsDir)
 	envString("MESSAGES_DIR", &messagesDir)
+	envString("CALL_LOG", &callLogPath)
 	envString("VOICEMAIL_PIN", &voicemailPIN)
 
 	envDuration("MAX_RECORDING", &maxRecording)
 	envDuration("MIN_RECORDING", &minRecording)
 	envDuration("PIN_TIMEOUT", &pinTimeout)
+
+	envString("PUBLIC_URL", &publicURL)
+	if publicURL != "" {
+		envInt("HTTP_PORT", &httpPort)
+		oidcIssuer = mustEnv("OIDC_ISSUER")
+		oidcClientID = mustEnv("OIDC_CLIENT_ID")
+		envString("OIDC_CLIENT_SECRET", &oidcClientSecret) // empty: a public client, PKCE only
+		sessionKey = mustEnv("SESSION_KEY")
+		if len(sessionKey) < 32 {
+			log.Fatal("SESSION_KEY must be at least 32 characters")
+		}
+	}
 }
 
 func mustEnv(key string) string {
@@ -87,6 +113,24 @@ func envInt(key string, dst *int) {
 		}
 		*dst = n
 	}
+}
+
+// envPortRange reads a port range like "10000-20000", or a single port.
+func envPortRange(key string, lo, hi *int) {
+	v := os.Getenv(key)
+	if v == "" {
+		return
+	}
+	a, b, found := strings.Cut(v, "-")
+	if !found {
+		b = a
+	}
+	x, err1 := strconv.Atoi(strings.TrimSpace(a))
+	y, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || x <= 0 || y < x || y > 65535 {
+		log.Fatalf("%s must be a port range like 10000-20000, got %q", key, v)
+	}
+	*lo, *hi = x, y
 }
 
 func envDuration(key string, dst *time.Duration) {

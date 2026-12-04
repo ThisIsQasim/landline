@@ -90,7 +90,7 @@ func dtmfPT(o *sdpOffer) int {
 	return -1
 }
 
-func buildSDP(sessID string, pt, dtmf int) string {
+func buildSDP(sessID string, port, pt, dtmf int) string {
 	name := "PCMA"
 	if pt == 0 {
 		name = "PCMU"
@@ -111,7 +111,22 @@ func buildSDP(sessID string, pt, dtmf int) string {
 		"%s"+
 		"a=ptime:20\r\n"+
 		"a=sendrecv\r\n",
-		sessID, sessID, sourceIP, sourceIP, rtpPort, formats, pt, name, events)
+		sessID, sessID, sourceIP, sourceIP, port, formats, pt, name, events)
+}
+
+// keyEvent maps a key to its RFC 4733 DTMF event code, or -1.
+func keyEvent(k byte) int {
+	switch {
+	case k >= '0' && k <= '9':
+		return int(k - '0')
+	case k == '*':
+		return 10
+	case k == '#':
+		return 11
+	case k >= 'A' && k <= 'D':
+		return int(k-'A') + 12
+	}
+	return -1
 }
 
 // eventKey maps an RFC 4733 DTMF event to its key, or 0.
@@ -129,10 +144,21 @@ func eventKey(ev byte) byte {
 	return 0
 }
 
-// Media runs a call's RTP: it sends whatever the voicemail flow plays (20 ms
-// packets from the start, silence when there's nothing to play, which also
-// opens the path for the caller's RTP), feeds it the caller's audio, and
-// passes on key presses.
+// Flow is what a call's audio is connected to: the voicemail, or a browser
+// on an outgoing call. All audio is A-law. Media calls these with its lock
+// held, so a Flow needs no locking of its own for them.
+type Flow interface {
+	next() []byte   // next 20 ms to send, nil for silence
+	audio(p []byte) // audio received from the other party
+	key(k byte)     // key pressed by the other party
+	close()         // the call is over
+	Finished() bool // the flow wants the call to end
+}
+
+// Media runs a call's RTP: it sends whatever the flow plays (20 ms packets
+// from the start, silence when there's nothing to play, which also opens the
+// path for the other side's RTP), feeds the flow the other side's audio
+// and key presses, and sends our key presses as RFC 4733 events.
 type Media struct {
 	conn       *net.UDPConn
 	pt         int
@@ -140,44 +166,101 @@ type Media struct {
 	silence    byte
 	mu         sync.Mutex
 	remote     *net.UDPAddr
-	vm         *Voicemail
+	flow       Flow
+	keys       []int // DTMF events waiting to be sent
 	done       chan struct{}
 	stopOnce   sync.Once
 	received   atomic.Int64
 	sent       atomic.Int64
-	finishedAt atomic.Int64 // unix nanos when the voicemail flow finished
+	finishedAt atomic.Int64 // unix nanos when the flow finished
 }
 
-func startMedia(remote *net.UDPAddr, pt, dtmf int, caller string) (*Media, error) {
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: rtpPort})
-	if err != nil {
-		return nil, err
+var (
+	rtpMu   sync.Mutex
+	rtpNext int // offset into the port range to try next
+)
+
+// listenRTP opens an audio socket on the next free port of the range,
+// going round it as a ring: each call starts after the last one's port, so
+// consecutive calls use different ports.
+func listenRTP() (*net.UDPConn, error) {
+	rtpMu.Lock()
+	defer rtpMu.Unlock()
+	n := rtpMax - rtpMin + 1
+	var err error
+	for i := range n {
+		off := (rtpNext + i) % n
+		var conn *net.UDPConn
+		conn, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: rtpMin + off})
+		if err == nil {
+			rtpNext = (off + 1) % n
+			return conn, nil
+		}
 	}
-	m := &Media{conn: conn, pt: pt, dtmfPT: dtmf, remote: remote,
-		vm: newVoicemail(caller), done: make(chan struct{})}
+	return nil, fmt.Errorf("no free audio port in %d-%d: %w", rtpMin, rtpMax, err)
+}
+
+// udpPort is the local port of an audio socket.
+func udpPort(conn *net.UDPConn) int {
+	return conn.LocalAddr().(*net.UDPAddr).Port
+}
+
+// startMedia runs a call's audio on conn, from listenRTP.
+func startMedia(conn *net.UDPConn, remote *net.UDPAddr, pt, dtmf int, flow Flow) *Media {
+	m := &Media{conn: conn, pt: pt, dtmfPT: dtmf, remote: remote, flow: flow, done: make(chan struct{})}
 	m.silence = 0xD5 // A-law silence
 	if pt == 0 {
 		m.silence = 0xFF // u-law silence
 	}
 	go m.recvLoop()
 	go m.sendLoop()
-	return m, nil
+	return m
 }
 
-// Finished reports whether the voicemail flow ended at least `after` ago.
+// SetRemote points the audio at a new address, e.g. when the final answer
+// to an outgoing call carries different SDP than its early media.
+func (m *Media) SetRemote(addr *net.UDPAddr) {
+	m.mu.Lock()
+	m.remote = addr
+	m.mu.Unlock()
+}
+
+// SetFlow connects the call's audio to a different flow, e.g. when a web
+// user takes a call over from the voicemail. The old flow is dropped
+// without being closed, so it saves nothing.
+func (m *Media) SetFlow(f Flow) {
+	m.mu.Lock()
+	m.flow = f
+	m.mu.Unlock()
+}
+
+// Finished reports whether the flow ended at least `after` ago.
 func (m *Media) Finished(after time.Duration) bool {
 	t := m.finishedAt.Load()
 	return t != 0 && time.Since(time.Unix(0, t)) >= after
 }
 
-// Key passes a key press (from RTP events or SIP INFO) to the voicemail flow.
+// Key passes a key pressed by the other party (from RTP events or SIP INFO)
+// to the flow.
 func (m *Media) Key(k byte) {
 	if k == 0 {
 		return
 	}
 	log.Printf("key pressed: %c", k)
 	m.mu.Lock()
-	m.vm.key(k)
+	m.flow.key(k)
+	m.mu.Unlock()
+}
+
+// SendKey queues a key press to send to the other party. It's dropped if
+// they didn't agree to telephone events.
+func (m *Media) SendKey(k byte) {
+	ev := keyEvent(k)
+	if ev < 0 || m.dtmfPT < 0 {
+		return
+	}
+	m.mu.Lock()
+	m.keys = append(m.keys, ev)
 	m.mu.Unlock()
 }
 
@@ -239,10 +322,17 @@ func (m *Media) recvLoop() {
 			payload = convert(payload, &ulawToAlawTable)
 		}
 		m.mu.Lock()
-		m.vm.audio(payload)
+		m.flow.audio(payload)
 		m.mu.Unlock()
 	}
 }
+
+// Each key press is sent as eventPackets packets of a growing event, then
+// endPackets copies of its end packet, one per 20 ms tick.
+const (
+	eventPackets = 5
+	endPackets   = 3
+)
 
 func (m *Media) sendLoop() {
 	var r [10]byte
@@ -257,6 +347,7 @@ func (m *Media) sendLoop() {
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	marker := true
+	event, eventStep := -1, 0 // key press being sent and how far along
 	for {
 		select {
 		case <-m.done:
@@ -267,9 +358,13 @@ func (m *Media) sendLoop() {
 		remote := m.remote
 		var payload []byte
 		if remote != nil {
-			payload = m.vm.next()
+			payload = m.flow.next()
 		}
-		finished := m.vm.Finished()
+		finished := m.flow.Finished()
+		if event < 0 && len(m.keys) > 0 {
+			event, eventStep = m.keys[0], 0
+			m.keys = m.keys[1:]
+		}
 		m.mu.Unlock()
 		if finished && m.finishedAt.Load() == 0 {
 			m.finishedAt.Store(time.Now().UnixNano())
@@ -277,14 +372,30 @@ func (m *Media) sendLoop() {
 		if remote == nil {
 			continue
 		}
-		if payload == nil {
+
+		pt := m.pt
+		if event >= 0 {
+			// The event's timestamp stays at its start; its duration grows.
+			pt = m.dtmfPT
+			end := eventStep >= eventPackets
+			dur := min(eventStep+1, eventPackets) * chunkSize
+			payload = []byte{byte(event), 10, byte(dur >> 8), byte(dur)} // volume -10 dBm0
+			if end {
+				payload[1] |= 0x80
+			}
+			if eventStep == 0 {
+				marker = true
+			}
+			eventStep++
+		} else if payload == nil {
 			payload = silence
 		} else if m.pt == 0 {
 			payload = convert(payload, &alawToUlawTable)
 		}
+
 		pkt := make([]byte, 12+len(payload))
 		pkt[0] = 0x80
-		pkt[1] = byte(m.pt)
+		pkt[1] = byte(pt)
 		if marker {
 			pkt[1] |= 0x80
 			marker = false
@@ -297,7 +408,13 @@ func (m *Media) sendLoop() {
 			m.sent.Add(1)
 		}
 		seq++
-		ts += uint32(len(payload))
+		switch {
+		case event < 0:
+			ts += uint32(len(payload))
+		case eventStep >= eventPackets+endPackets:
+			ts += uint32(eventPackets * chunkSize)
+			event = -1
+		}
 	}
 }
 
@@ -306,7 +423,7 @@ func (m *Media) Stop() {
 		close(m.done)
 		m.conn.Close()
 		m.mu.Lock()
-		m.vm.close()
+		m.flow.close()
 		m.mu.Unlock()
 		log.Printf("audio stopped: %d packets received, %d sent", m.received.Load(), m.sent.Load())
 	})

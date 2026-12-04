@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"strings"
 	"testing"
 )
@@ -65,4 +66,85 @@ func TestChallenge(t *testing.T) {
 	if c["realm"] != "ims.example.net" || c["nonce"] != "abc=" || c["qop"] != "auth" {
 		t.Fatalf("%v", c)
 	}
+}
+
+func TestFailReason(t *testing.T) {
+	for _, tc := range []struct{ msg, want string }{
+		{"SIP/2.0 480 Temporarily Unavailable\r\nReason: Q.850;cause=21;text=\"Call rejected\"\r\n\r\n", "declined"},
+		{"SIP/2.0 486 Busy Here\r\nReason: SIP;cause=486, Q.850 ; cause=17\r\n\r\n", "busy"},
+		{"SIP/2.0 480 Temporarily Unavailable\r\nReason: Q.850;cause=20\r\n\r\n", "phone is off or out of coverage"},
+		{"SIP/2.0 603 Decline\r\n\r\n", "declined"},
+		{"SIP/2.0 480 Temporarily Unavailable\r\n\r\n", "not available"},
+		{"SIP/2.0 500 Server Internal Error\r\n\r\n", "500 Server Internal Error"},
+	} {
+		msg := strings.Replace(tc.msg, "\r\n\r\n", "\r\nCall-ID: x\r\nCSeq: 1 INVITE\r\n\r\n", 1)
+		m, err := parseMsg([]byte(msg))
+		if err != nil {
+			t.Fatalf("can't parse %q: %v", tc.msg, err)
+		}
+		if got := failReason(m); got != tc.want {
+			t.Errorf("failReason(%q) = %q, want %q", tc.msg, got, tc.want)
+		}
+	}
+}
+
+func TestRTPPortRing(t *testing.T) {
+	oldMin, oldMax, oldNext, oldIP := rtpMin, rtpMax, rtpNext, localIP
+	t.Cleanup(func() { rtpMin, rtpMax, rtpNext, localIP = oldMin, oldMax, oldNext, oldIP })
+	localIP = "127.0.0.1"
+	// Find three free consecutive ports to use as the range.
+	for base := 41000; base < 42000; base += 3 {
+		ok := true
+		for p := base; p < base+3; p++ {
+			c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: p})
+			if err != nil {
+				ok = false
+				break
+			}
+			c.Close()
+		}
+		if ok {
+			rtpMin, rtpMax = base, base+2
+			break
+		}
+	}
+	rtpNext = 0
+
+	open := func() *net.UDPConn {
+		t.Helper()
+		c, err := listenRTP()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a := open()
+	if udpPort(a) != rtpMin {
+		t.Fatalf("first port %d, want %d", udpPort(a), rtpMin)
+	}
+	a.Close()
+	b := open() // the next one along, even though the first is free again
+	if udpPort(b) != rtpMin+1 {
+		t.Fatalf("second port %d, want %d", udpPort(b), rtpMin+1)
+	}
+	c := open()
+	if udpPort(c) != rtpMax {
+		t.Fatalf("third port %d, want %d", udpPort(c), rtpMax)
+	}
+	d := open() // wraps around to the start
+	if udpPort(d) != rtpMin {
+		t.Fatalf("after wrapping got %d, want %d", udpPort(d), rtpMin)
+	}
+	// All three are taken now.
+	if _, err := listenRTP(); err == nil {
+		t.Fatal("expected an error with every port in use")
+	}
+	c.Close()
+	e := open() // skips the busy ones to the free one
+	if udpPort(e) != rtpMax {
+		t.Fatalf("got %d, want the free port %d", udpPort(e), rtpMax)
+	}
+	b.Close()
+	d.Close()
+	e.Close()
 }
