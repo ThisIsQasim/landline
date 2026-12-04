@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"log"
 	"os"
 	"strconv"
@@ -9,26 +8,29 @@ import (
 )
 
 // Settings, all read from the environment by loadConfig at startup. The
-// values here are the defaults; PROXY_IP, SOURCE_IP and LOCAL_IP have none
-// and must be set.
+// values here are the defaults; PROXY_IP, SOURCE_IP, LOCAL_IP, SIP_DOMAIN,
+// SIP_USERNAME and SIP_PASSWORD have none and must be set.
 var (
 	// The SIP proxy, the address we give as ours in SIP headers and SDP,
 	// and the local address we bind on.
 	proxyIP, sourceIP, localIP string
+
+	// SIP credentials; the digest user name defaults to the user name.
+	sipUser, sipPass, sipDigestUser string
 
 	proxyPort  = 5060
 	sipPort    = 5060
 	rtpPort    = 4000
 	domain     string
 	userAgent  = "landline/1.0"
-	regExpires = 600 // seconds
+	regExpires = 600              // seconds
+	regRetry   = 30 * time.Second // wait before retrying a failed renewal
 
 	ringFor = 3 * time.Second // ring time before answering
 
-	credsPath   = "/data/sip_creds.txt"
-	promptsDir  = "/data/prompts"
-	messagesDir = "/data/messages"
-	pinPath     = "/data/voicemail_pin"
+	promptsDir   = "/data/prompts"
+	messagesDir  = "/data/messages"
+	voicemailPIN string // owner PIN; empty disables message playback
 
 	maxRecording = 3 * time.Minute
 	minRecording = time.Second // shorter recordings aren't saved
@@ -39,6 +41,10 @@ func loadConfig() {
 	proxyIP = mustEnv("PROXY_IP")
 	sourceIP = mustEnv("SOURCE_IP")
 	localIP = mustEnv("LOCAL_IP")
+	sipUser = mustEnv("SIP_USERNAME")
+	sipPass = mustEnv("SIP_PASSWORD")
+	sipDigestUser = sipUser
+	envString("SIP_DIGEST_USERNAME", &sipDigestUser)
 
 	envInt("PROXY_PORT", &proxyPort)
 	envInt("SIP_PORT", &sipPort)
@@ -46,13 +52,13 @@ func loadConfig() {
 	domain = mustEnv("SIP_DOMAIN")
 	envString("USER_AGENT", &userAgent)
 	envInt("REGISTER_EXPIRES", &regExpires)
+	envDuration("REGISTER_RETRY", &regRetry)
 
 	envDuration("RING_FOR", &ringFor)
 
-	envString("CREDS_PATH", &credsPath)
 	envString("PROMPTS_DIR", &promptsDir)
 	envString("MESSAGES_DIR", &messagesDir)
-	envString("PIN_PATH", &pinPath)
+	envString("VOICEMAIL_PIN", &voicemailPIN)
 
 	envDuration("MAX_RECORDING", &maxRecording)
 	envDuration("MIN_RECORDING", &minRecording)
@@ -91,22 +97,4 @@ func envDuration(key string, dst *time.Duration) {
 		}
 		*dst = d
 	}
-}
-
-// sipCreds returns the SIP credentials from SIP_USERNAME, SIP_PASSWORD and
-// SIP_DIGEST_USERNAME (defaults to the user name) when set, or else from the
-// config dump at CREDS_PATH.
-func sipCreds() (user, pass, digestUser string, err error) {
-	user, pass = os.Getenv("SIP_USERNAME"), os.Getenv("SIP_PASSWORD")
-	if user == "" && pass == "" {
-		return loadCreds(credsPath)
-	}
-	if user == "" || pass == "" {
-		return "", "", "", errors.New("SIP_USERNAME and SIP_PASSWORD must be set together")
-	}
-	digestUser = os.Getenv("SIP_DIGEST_USERNAME")
-	if digestUser == "" {
-		digestUser = user
-	}
-	return user, pass, digestUser, nil
 }

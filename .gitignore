@@ -1,6 +1,5 @@
 /phone
 *.alaw
-sip_creds.txt
 *.log
 prompts/
 messages/

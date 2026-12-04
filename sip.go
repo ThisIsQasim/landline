@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -143,44 +141,6 @@ func parseChallenge(v string) map[string]string {
 		out[strings.ToLower(m[1])] = val
 	}
 	return out
-}
-
-// loadCreds reads the first VoIPSIPLine row that has a user name and password.
-func loadCreds(path string) (user, pass, digestUser string, err error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", "", err
-	}
-	section := ""
-	var rows []map[string]string
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "=== ") && strings.HasSuffix(line, " ===") {
-			section = strings.TrimSuffix(strings.TrimPrefix(line, "=== "), " ===")
-			continue
-		}
-		if section != "VoIPSIPLine" {
-			continue
-		}
-		if strings.HasPrefix(line, "-- row ") || len(rows) == 0 {
-			rows = append(rows, map[string]string{})
-			if strings.HasPrefix(line, "-- row ") {
-				continue
-			}
-		}
-		if k, v, ok := strings.Cut(line, "="); ok {
-			rows[len(rows)-1][k] = v
-		}
-	}
-	for _, r := range rows {
-		if r["AuthUserName"] != "" && r["AuthPassword"] != "" {
-			du := r["DigestUserName"]
-			if du == "" {
-				du = r["AuthUserName"]
-			}
-			return r["AuthUserName"], r["AuthPassword"], du, nil
-		}
-	}
-	return "", "", "", fmt.Errorf("no usable VoIPSIPLine row in %s", path)
 }
 
 var infoSignal = regexp.MustCompile(`(?i)signal\s*=\s*([0-9*#A-D])`)

@@ -71,8 +71,7 @@ func setupDirs(t *testing.T) {
 	dir := t.TempDir()
 	promptsDir = filepath.Join(dir, "prompts")
 	messagesDir = filepath.Join(dir, "messages")
-	pinPath = filepath.Join(dir, "pin")
-	t.Setenv("VOICEMAIL_PIN", "")
+	voicemailPIN = ""
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -144,9 +143,7 @@ func TestShortRecordingDropped(t *testing.T) {
 
 func TestPIN(t *testing.T) {
 	setupDirs(t)
-	if err := os.WriteFile(pinPath, []byte("4321\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	voicemailPIN = "4321"
 	// Leave one message first.
 	v := newVoicemail("x")
 	drain(v)

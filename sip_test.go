@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,36 +60,9 @@ func TestNoG711(t *testing.T) {
 	}
 }
 
-func TestLoadCreds(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "creds.txt")
-	data := "=== Other ===\nAuthUserName=x\n=== VoIPSIPLine ===\n-- row 1 --\nAuthUserName=\n" +
-		"-- row 2 --\nAuthUserName=u\nAuthPassword=p\nDigestUserName=d@x\n"
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	u, p, d, err := loadCreds(path)
-	if err != nil || u != "u" || p != "p" || d != "d@x" {
-		t.Fatalf("got %q %q %q %v", u, p, d, err)
-	}
-}
-
 func TestChallenge(t *testing.T) {
 	c := parseChallenge(`Digest realm="ims.example.net",nonce="abc=",algorithm=MD5,qop="auth"`)
 	if c["realm"] != "ims.example.net" || c["nonce"] != "abc=" || c["qop"] != "auth" {
 		t.Fatalf("%v", c)
-	}
-}
-
-func TestSipCredsFromEnv(t *testing.T) {
-	t.Setenv("SIP_USERNAME", "u")
-	t.Setenv("SIP_PASSWORD", "p")
-	t.Setenv("SIP_DIGEST_USERNAME", "")
-	u, p, d, err := sipCreds()
-	if err != nil || u != "u" || p != "p" || d != "u" {
-		t.Fatalf("got %q %q %q %v", u, p, d, err)
-	}
-	t.Setenv("SIP_PASSWORD", "")
-	if _, _, _, err := sipCreds(); err == nil {
-		t.Fatal("expected error with only SIP_USERNAME set")
 	}
 }

@@ -16,20 +16,19 @@ All settings come from the environment.
 | `PROXY_IP` | required | SIP proxy |
 | `SOURCE_IP` | required | Address given as ours in SIP headers and SDP |
 | `LOCAL_IP` | required | Local address to bind SIP and RTP on |
-| `SIP_USERNAME`, `SIP_PASSWORD` | none | SIP credentials; without them they are read from `CREDS_PATH` |
+| `SIP_USERNAME`, `SIP_PASSWORD` | required | SIP credentials |
 | `SIP_DIGEST_USERNAME` | `SIP_USERNAME` | User name for digest authentication |
-| `CREDS_PATH` | `/data/sip_creds.txt` | Config dump with a `VoIPSIPLine` table |
 | `PROXY_PORT` | `5060` | SIP proxy port |
 | `SIP_PORT` | `5060` | Local SIP port |
 | `RTP_PORT` | `4000` | Local audio port |
 | `SIP_DOMAIN` | required | SIP domain |
 | `USER_AGENT` | `landline/1.0` | User-Agent header on SIP requests |
 | `REGISTER_EXPIRES` | `600` | Registration time requested, in seconds |
+| `REGISTER_RETRY` | `30s` | Wait before retrying a failed renewal |
 | `RING_FOR` | `3s` | Ring time before answering |
 | `PROMPTS_DIR` | `/data/prompts` | Prompt audio |
 | `MESSAGES_DIR` | `/data/messages` | Saved recordings |
-| `PIN_PATH` | `/data/voicemail_pin` | File holding the owner PIN |
-| `VOICEMAIL_PIN` | none | PIN given directly, overrides `PIN_PATH` |
+| `VOICEMAIL_PIN` | none | Owner PIN for message playback |
 | `MAX_RECORDING` | `3m` | Longest recording |
 | `MIN_RECORDING` | `1s` | Shorter recordings aren't saved |
 | `PIN_TIMEOUT` | `15s` | Time allowed between PIN digits |

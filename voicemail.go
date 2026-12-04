@@ -193,16 +193,7 @@ func (v *Voicemail) save() {
 	v.rec = nil
 }
 
-func readPIN() []byte {
-	if p := os.Getenv("VOICEMAIL_PIN"); p != "" {
-		return []byte(p)
-	}
-	data, err := os.ReadFile(pinPath)
-	if err != nil {
-		return nil
-	}
-	return bytes.TrimSpace(data)
-}
+func readPIN() []byte { return []byte(voicemailPIN) }
 
 func loadPrompt(name string) []byte {
 	data, err := os.ReadFile(filepath.Join(promptsDir, name+".alaw"))

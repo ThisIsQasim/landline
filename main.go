@@ -540,14 +540,10 @@ func main() {
 	log.SetFlags(log.Ltime)
 	loadConfig()
 
-	user, pass, digestUser, err := sipCreds()
-	if err != nil {
-		log.Fatal(err)
-	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
-	p, err := newPhone(user, pass, digestUser, ringFor)
+	p, err := newPhone(sipUser, sipPass, sipDigestUser, ringFor)
 	if err != nil {
 		log.Fatalf("can't open SIP port: %v", err)
 	}
@@ -575,8 +571,8 @@ func main() {
 				if g, ok := p.register(regExpires); ok {
 					refreshAt = time.Now().Add(refreshDelay(g))
 				} else {
-					log.Print("registration refresh failed, retrying in 30s")
-					refreshAt = time.Now().Add(30 * time.Second)
+					log.Printf("registration refresh failed, retrying in %s", regRetry)
+					refreshAt = time.Now().Add(regRetry)
 				}
 			}
 		}
