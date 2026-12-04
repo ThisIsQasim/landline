@@ -1,0 +1,593 @@
+// phone registers the SIP line and runs voicemail on incoming calls. It
+// stays registered until SIGINT, SIGTERM or SIGHUP, then hangs up any call
+// and deregisters. Settings come from the environment; see config.go.
+package main
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type inbound struct {
+	msg  *Msg
+	addr *net.UDPAddr
+}
+
+type Call struct {
+	invite      *Msg
+	addr        *net.UDPAddr
+	callID      string
+	tag         string
+	state       string // ringing, answered (200 sent, awaiting ACK), active, ended
+	lastResp    string
+	answerAt    time.Time
+	retransAt   time.Time
+	retransStep time.Duration
+	ackDeadline time.Time
+	cleanupAt   time.Time
+	offer       *sdpOffer
+	pt          int
+	sessID      string
+	localSDP    string
+	media       *Media
+	cseq        int
+	caller      string // best caller URI for naming recordings
+}
+
+type Phone struct {
+	conn       *net.UDPConn
+	proxy      *net.UDPAddr
+	user       string
+	pass       string
+	digestUser string
+	contact    string
+	regCallID  string
+	regTag     string
+	regCSeq    int
+	realm      string
+	nonce      string
+	qop        string
+	nc         int
+	incoming   chan inbound
+	call       *Call
+	ringFor    time.Duration
+	inRequest  bool
+}
+
+func newPhone(user, pass, digestUser string, ringFor time.Duration) (*Phone, error) {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: sipPort})
+	if err != nil {
+		return nil, err
+	}
+	p := &Phone{
+		conn:       conn,
+		proxy:      &net.UDPAddr{IP: net.ParseIP(proxyIP), Port: proxyPort},
+		user:       user,
+		pass:       pass,
+		digestUser: digestUser,
+		contact:    fmt.Sprintf("<sip:%s@%s:%d>", user, sourceIP, sipPort),
+		regCallID:  fmt.Sprintf("%d-%s@%s", time.Now().Unix(), randHex(5), sourceIP),
+		regTag:     randHex(4),
+		incoming:   make(chan inbound, 64),
+		ringFor:    ringFor,
+	}
+	go p.readLoop()
+	return p, nil
+}
+
+func (p *Phone) readLoop() {
+	buf := make([]byte, 65535)
+	for {
+		n, addr, err := p.conn.ReadFromUDP(buf)
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(string(buf[:n])) == "" { // keepalive
+			continue
+		}
+		m, err := parseMsg(append([]byte(nil), buf[:n]...))
+		if err != nil {
+			log.Printf("ignoring unparseable packet from %s: %v", addr, err)
+			continue
+		}
+		p.incoming <- inbound{m, addr}
+	}
+}
+
+func (p *Phone) send(text string, addr *net.UDPAddr) {
+	if _, err := p.conn.WriteToUDP([]byte(text), addr); err != nil {
+		log.Printf("send failed: %v", err)
+	}
+}
+
+// request sends a request to the proxy and waits for its final response,
+// retransmitting as UDP requires. Requests arriving meanwhile are handled.
+func (p *Phone) request(text, callID string, cseq int, method string) *Msg {
+	p.inRequest = true
+	defer func() { p.inRequest = false }()
+	deadline := time.Now().Add(16 * time.Second)
+	step := 500 * time.Millisecond
+	nextSend := time.Now()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for time.Now().Before(deadline) {
+		if !nextSend.IsZero() && !time.Now().Before(nextSend) {
+			p.send(text, p.proxy)
+			nextSend = time.Now().Add(step)
+			step = min(step*2, 4*time.Second)
+		}
+		select {
+		case in := <-p.incoming:
+			if !in.msg.IsResponse {
+				p.handleRequest(in.msg, in.addr)
+				continue
+			}
+			n, meth := in.msg.CSeq()
+			if in.msg.Get("call-id") == callID && n == cseq && meth == method {
+				if in.msg.Code >= 200 {
+					return in.msg
+				}
+				nextSend = time.Time{} // provisional: stop retransmitting
+			}
+		case <-tick.C:
+			p.tick()
+		}
+	}
+	return nil
+}
+
+// ---- registration ------------------------------------------------------
+
+func (p *Phone) authorization(method, uri string) string {
+	p.nc++
+	ha1 := md5hex(p.digestUser + ":" + p.realm + ":" + p.pass)
+	ha2 := md5hex(method + ":" + uri)
+	if p.qop == "" {
+		resp := md5hex(ha1 + ":" + p.nonce + ":" + ha2)
+		return fmt.Sprintf(`Digest username="%s",realm="%s",nonce="%s",uri="%s",response="%s",algorithm=MD5`,
+			p.digestUser, p.realm, p.nonce, uri, resp)
+	}
+	nc := fmt.Sprintf("%08x", p.nc)
+	cnonce := randHex(8)
+	resp := md5hex(ha1 + ":" + p.nonce + ":" + nc + ":" + cnonce + ":" + p.qop + ":" + ha2)
+	return fmt.Sprintf(`Digest username="%s",realm="%s",nonce="%s",uri="%s",response="%s",algorithm=MD5,qop=%s,nc=%s,cnonce="%s"`,
+		p.digestUser, p.realm, p.nonce, uri, resp, p.qop, nc, cnonce)
+}
+
+func (p *Phone) buildRegister(expires int) string {
+	p.regCSeq++
+	uri := "sip:" + domain
+	auth := ""
+	if p.nonce != "" {
+		auth = "Authorization: " + p.authorization("REGISTER", uri) + "\r\n"
+	}
+	return fmt.Sprintf("REGISTER %s SIP/2.0\r\n"+
+		"Via: SIP/2.0/UDP %s:%d;branch=%s\r\n"+
+		"To: <sip:%s@%s>\r\n"+
+		"From: <sip:%s@%s>;tag=%s\r\n"+
+		"Call-ID: %s\r\n"+
+		"CSeq: %d REGISTER\r\n"+
+		"Contact: %s\r\n"+
+		"Expires: %d\r\n"+
+		"Max-Forwards: 70\r\n"+
+		"Supported: 100rel\r\n"+
+		"User-Agent: %s\r\n"+
+		"%s"+
+		"Content-Length: 0\r\n\r\n",
+		uri, sourceIP, sipPort, newBranch(), p.user, domain, p.user, domain, p.regTag,
+		p.regCallID, p.regCSeq, p.contact, expires, userAgent, auth)
+}
+
+var contactExpires = regexp.MustCompile(`expires=(\d+)`)
+
+// register sends REGISTER (expires 0 deregisters) and returns the granted
+// registration time.
+func (p *Phone) register(expires int) (int, bool) {
+	for range 4 {
+		req := p.buildRegister(expires)
+		resp := p.request(req, p.regCallID, p.regCSeq, "REGISTER")
+		if resp == nil && p.nonce != "" {
+			// A REGISTER reusing an earlier nonce can go unanswered: start
+			// over without credentials to get a fresh challenge.
+			log.Print("REGISTER: no response, retrying for a fresh challenge")
+			p.nonce = ""
+			continue
+		}
+		if resp == nil {
+			log.Print("REGISTER: no response")
+			return 0, false
+		}
+		log.Printf("REGISTER: %s", resp.First)
+		switch {
+		case resp.Code == 401 || resp.Code == 407:
+			ch := resp.Get("www-authenticate")
+			if ch == "" {
+				ch = resp.Get("proxy-authenticate")
+			}
+			params := parseChallenge(ch)
+			p.realm, p.nonce, p.nc = params["realm"], params["nonce"], 0
+			if p.realm == "" {
+				p.realm = domain
+			}
+			p.qop = ""
+			for _, q := range strings.Split(params["qop"], ",") {
+				if strings.TrimSpace(q) == "auth" {
+					p.qop = "auth"
+				}
+			}
+		case resp.Code >= 200 && resp.Code < 300:
+			granted := expires
+			for _, c := range resp.All("contact") {
+				if m := contactExpires.FindStringSubmatch(c); m != nil && strings.Contains(c, sourceIP) {
+					granted, _ = strconv.Atoi(m[1])
+				}
+			}
+			if e, err := strconv.Atoi(resp.Get("expires")); err == nil && e < granted {
+				granted = e
+			}
+			return granted, true
+		default:
+			if w := resp.Get("warning"); w != "" {
+				log.Printf("REGISTER warning: %s", w)
+			}
+			return 0, false
+		}
+	}
+	log.Print("REGISTER: still challenged after retries")
+	return 0, false
+}
+
+// ---- responses ----------------------------------------------------------
+
+func (p *Phone) response(req *Msg, code int, reason, toTag string, dialog bool, extra []string, body string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "SIP/2.0 %d %s\r\n", code, reason)
+	for _, v := range req.All("via") {
+		fmt.Fprintf(&b, "Via: %s\r\n", v)
+	}
+	if dialog {
+		for _, r := range req.All("record-route") {
+			fmt.Fprintf(&b, "Record-Route: %s\r\n", r)
+		}
+	}
+	fmt.Fprintf(&b, "From: %s\r\n", req.Get("from"))
+	to := req.Get("to")
+	if toTag != "" && !hasTag(to) {
+		to += ";tag=" + toTag
+	}
+	fmt.Fprintf(&b, "To: %s\r\n", to)
+	fmt.Fprintf(&b, "Call-ID: %s\r\n", req.Get("call-id"))
+	fmt.Fprintf(&b, "CSeq: %s\r\n", req.Get("cseq"))
+	if dialog {
+		fmt.Fprintf(&b, "Contact: %s\r\n", p.contact)
+	}
+	fmt.Fprintf(&b, "User-Agent: %s\r\n", userAgent)
+	for _, e := range extra {
+		b.WriteString(e + "\r\n")
+	}
+	if body != "" {
+		b.WriteString("Content-Type: application/sdp\r\n")
+	}
+	fmt.Fprintf(&b, "Content-Length: %d\r\n\r\n%s", len(body), body)
+	return b.String()
+}
+
+// okExtra returns headers for a 200 OK to INVITE, including session timer
+// acceptance when the caller asked for one (the caller does the refreshing).
+func okExtra(invite *Msg) []string {
+	extra := []string{
+		"Allow: INVITE, ACK, CANCEL, BYE, PRACK, OPTIONS, NOTIFY, MESSAGE, INFO, UPDATE",
+		"Supported: 100rel, timer",
+	}
+	if se := invite.Get("session-expires"); se != "" {
+		secs, _, _ := strings.Cut(se, ";")
+		extra = append(extra, "Session-Expires: "+strings.TrimSpace(secs)+";refresher=uac", "Require: timer")
+	}
+	return extra
+}
+
+// ---- incoming requests --------------------------------------------------
+
+func (p *Phone) handleRequest(m *Msg, addr *net.UDPAddr) {
+	c := p.call
+	if c != nil && c.callID != m.Get("call-id") {
+		c = nil
+	}
+	switch m.Method {
+	case "INVITE":
+		p.onInvite(m, addr, c)
+	case "ACK":
+		if c == nil {
+			return
+		}
+		switch c.state {
+		case "answered":
+			c.state = "active"
+			log.Print("call connected")
+		case "ended":
+			p.call = nil
+		}
+	case "CANCEL":
+		tag := ""
+		if c != nil {
+			tag = c.tag
+		}
+		p.send(p.response(m, 200, "OK", tag, false, nil, ""), addr)
+		if c != nil && c.state == "ringing" {
+			p.reject(c, 487, "Request Terminated")
+			log.Print("caller hung up before the call was answered")
+		}
+	case "BYE":
+		if c == nil {
+			p.send(p.response(m, 481, "Call/Transaction Does Not Exist", "", false, nil, ""), addr)
+			return
+		}
+		p.send(p.response(m, 200, "OK", "", false, nil, ""), addr)
+		log.Print("caller hung up")
+		if c.media != nil {
+			c.media.Stop()
+		}
+		p.call = nil
+	case "UPDATE":
+		body := ""
+		if c != nil && m.Body != "" {
+			body = c.localSDP
+		}
+		p.send(p.response(m, 200, "OK", "", body != "", nil, body), addr)
+	case "INFO":
+		p.send(p.response(m, 200, "OK", "", false, nil, ""), addr)
+		if k := infoKey(m.Body); c != nil && c.media != nil && k != 0 {
+			c.media.Key(k)
+		}
+	case "PRACK", "OPTIONS", "NOTIFY", "MESSAGE":
+		p.send(p.response(m, 200, "OK", "", false, nil, ""), addr)
+	default:
+		p.send(p.response(m, 405, "Method Not Allowed", "", false,
+			[]string{"Allow: INVITE, ACK, CANCEL, BYE, PRACK, OPTIONS, NOTIFY, MESSAGE, INFO, UPDATE"}, ""), addr)
+	}
+}
+
+func (p *Phone) onInvite(m *Msg, addr *net.UDPAddr, c *Call) {
+	if c != nil {
+		if hasTag(m.Get("to")) { // re-INVITE (e.g. session refresh): same SDP
+			p.send(p.response(m, 200, "OK", "", true, okExtra(m), c.localSDP), addr)
+		} else if c.lastResp != "" { // retransmitted INVITE
+			p.send(c.lastResp, c.addr)
+		}
+		return
+	}
+	if p.call != nil {
+		p.send(p.response(m, 486, "Busy Here", randHex(4), false, nil, ""), addr)
+		log.Print("second call rejected: busy")
+		return
+	}
+
+	caller := bracketURI(m.Get("from"))
+	bestCaller := caller
+	if pai := m.Get("p-asserted-identity"); pai != "" {
+		bestCaller = bracketURI(pai)
+		caller += " (asserted: " + bestCaller + ")"
+	}
+	c = &Call{invite: m, addr: addr, callID: m.Get("call-id"), tag: randHex(4),
+		sessID: strconv.FormatInt(time.Now().Unix(), 10), pt: 8, caller: bestCaller}
+	if m.Body != "" {
+		c.offer = parseSDP(m.Body)
+		if c.offer == nil || choosePT(c.offer) < 0 {
+			p.send(p.response(m, 488, "Not Acceptable Here", c.tag, false, nil, ""), addr)
+			log.Printf("INCOMING CALL from %s rejected: no G.711 audio offered", caller)
+			return
+		}
+		c.pt = choosePT(c.offer)
+	}
+	p.call = c
+
+	require := strings.ToLower(m.Get("require"))
+	var extra []string
+	if strings.Contains(require, "100rel") {
+		extra = []string{"Require: 100rel", "RSeq: 1"}
+	}
+	p.send(p.response(m, 100, "Trying", "", false, nil, ""), addr)
+	c.lastResp = p.response(m, 180, "Ringing", c.tag, true, extra, "")
+	p.send(c.lastResp, addr)
+	c.state = "ringing"
+	c.answerAt = time.Now().Add(p.ringFor)
+	log.Printf("INCOMING CALL from %s -> ringing, answering in %s", caller, p.ringFor)
+	if strings.Contains(require, "precondition") {
+		log.Print("note: caller requires preconditions, which this client doesn't support")
+	}
+}
+
+func (p *Phone) answer(c *Call) {
+	var remote *net.UDPAddr
+	if c.offer != nil {
+		remote = &net.UDPAddr{IP: net.ParseIP(c.offer.ip), Port: c.offer.port}
+	}
+	dtmf := 101 // late offer: we make the offer, so pick the usual type
+	if c.offer != nil {
+		dtmf = dtmfPT(c.offer)
+	}
+	media, err := startMedia(remote, c.pt, dtmf, c.caller)
+	if err != nil {
+		log.Printf("can't open audio port %d: %v", rtpPort, err)
+		p.reject(c, 480, "Temporarily Unavailable")
+		return
+	}
+	c.media = media
+	c.localSDP = buildSDP(c.sessID, c.pt, dtmf)
+	c.lastResp = p.response(c.invite, 200, "OK", c.tag, true, okExtra(c.invite), c.localSDP)
+	p.send(c.lastResp, c.addr)
+	c.state = "answered"
+	c.retransStep = 500 * time.Millisecond
+	c.retransAt = time.Now().Add(c.retransStep)
+	c.ackDeadline = time.Now().Add(32 * time.Second)
+	codec := "PCMA"
+	if c.pt == 0 {
+		codec = "PCMU"
+	}
+	if remote != nil {
+		log.Printf("answered (%s), sending audio to %s", codec, remote)
+	} else {
+		log.Printf("answered (%s)", codec)
+	}
+}
+
+// reject sends a final error response to a call that isn't answered yet.
+func (p *Phone) reject(c *Call, code int, reason string) {
+	c.lastResp = p.response(c.invite, code, reason, c.tag, false, nil, "")
+	p.send(c.lastResp, c.addr)
+	c.state = "ended"
+	c.cleanupAt = time.Now().Add(5 * time.Second)
+}
+
+// tick drives call timers: answering after the ring time, retransmitting
+// 200 OK until ACK, and cleaning up ended calls.
+func (p *Phone) tick() {
+	c := p.call
+	if c == nil {
+		return
+	}
+	now := time.Now()
+	switch c.state {
+	case "ringing":
+		if !now.Before(c.answerAt) {
+			p.answer(c)
+		}
+	case "answered":
+		if now.After(c.ackDeadline) {
+			if !p.inRequest {
+				log.Print("no ACK for our answer, hanging up")
+				p.hangup()
+			}
+		} else if !now.Before(c.retransAt) {
+			p.send(c.lastResp, c.addr)
+			c.retransStep = min(c.retransStep*2, 4*time.Second)
+			c.retransAt = now.Add(c.retransStep)
+		}
+	case "active":
+		// Hang up once the voicemail flow is over, with a second of slack
+		// so the last prompt reaches the caller before the BYE.
+		if c.media != nil && c.media.Finished(time.Second) && !p.inRequest {
+			log.Print("voicemail done, hanging up")
+			p.hangup()
+		}
+	case "ended":
+		if now.After(c.cleanupAt) {
+			p.call = nil
+		}
+	}
+}
+
+// hangup ends the current call from our side.
+func (p *Phone) hangup() {
+	c := p.call
+	if c == nil {
+		return
+	}
+	switch c.state {
+	case "ringing":
+		p.reject(c, 487, "Request Terminated")
+		p.call = nil
+		return
+	case "ended":
+		p.call = nil
+		return
+	}
+	if c.media != nil {
+		c.media.Stop()
+	}
+	p.call = nil
+	c.cseq++
+	inv := c.invite
+	from := inv.Get("to")
+	if !hasTag(from) {
+		from += ";tag=" + c.tag
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "BYE %s SIP/2.0\r\n", bracketURI(inv.Get("contact")))
+	fmt.Fprintf(&b, "Via: SIP/2.0/UDP %s:%d;branch=%s\r\n", sourceIP, sipPort, newBranch())
+	for _, r := range splitRoutes(inv.All("record-route")) {
+		fmt.Fprintf(&b, "Route: %s\r\n", r)
+	}
+	fmt.Fprintf(&b, "Max-Forwards: 70\r\n")
+	fmt.Fprintf(&b, "From: %s\r\n", from)
+	fmt.Fprintf(&b, "To: %s\r\n", inv.Get("from"))
+	fmt.Fprintf(&b, "Call-ID: %s\r\n", c.callID)
+	fmt.Fprintf(&b, "CSeq: %d BYE\r\n", c.cseq)
+	fmt.Fprintf(&b, "User-Agent: %s\r\n", userAgent)
+	fmt.Fprintf(&b, "Content-Length: 0\r\n\r\n")
+	resp := p.request(b.String(), c.callID, c.cseq, "BYE")
+	if resp == nil {
+		log.Print("hung up (BYE): no response")
+	} else {
+		log.Printf("hung up (BYE): %s", resp.First)
+	}
+}
+
+func refreshDelay(granted int) time.Duration {
+	d := max(granted-60, granted/2)
+	return time.Duration(d) * time.Second
+}
+
+func main() {
+	log.SetFlags(log.Ltime)
+	loadConfig()
+
+	user, pass, digestUser, err := sipCreds()
+	if err != nil {
+		log.Fatal(err)
+	}
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+
+	p, err := newPhone(user, pass, digestUser, ringFor)
+	if err != nil {
+		log.Fatalf("can't open SIP port: %v", err)
+	}
+	granted, ok := p.register(regExpires)
+	if !ok {
+		log.Fatal("registration failed")
+	}
+	log.Printf("registered for %ds; staying up until stopped", granted)
+
+	refreshAt := time.Now().Add(refreshDelay(granted))
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	reason := ""
+	for reason == "" {
+		select {
+		case s := <-sigs:
+			reason = s.String() + " received"
+		case in := <-p.incoming:
+			if !in.msg.IsResponse {
+				p.handleRequest(in.msg, in.addr)
+			}
+		case <-tick.C:
+			p.tick()
+			if time.Now().After(refreshAt) {
+				if g, ok := p.register(regExpires); ok {
+					refreshAt = time.Now().Add(refreshDelay(g))
+				} else {
+					log.Print("registration refresh failed, retrying in 30s")
+					refreshAt = time.Now().Add(30 * time.Second)
+				}
+			}
+		}
+	}
+
+	log.Printf("%s: hanging up any call and deregistering", reason)
+	p.hangup()
+	if _, ok := p.register(0); ok {
+		log.Print("deregistered cleanly")
+	} else {
+		log.Print("deregistration failed; the registration will lapse on its own")
+		os.Exit(1)
+	}
+}
