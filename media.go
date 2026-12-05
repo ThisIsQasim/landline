@@ -173,7 +173,12 @@ type Media struct {
 	received   atomic.Int64
 	sent       atomic.Int64
 	finishedAt atomic.Int64 // unix nanos when the flow finished
+	heard      atomic.Bool  // a packet came from the other side
 }
+
+// listenFirst holds our audio back until the other side's first packet
+// arrives, on every call.
+const listenFirst = true
 
 var (
 	rtpMu   sync.Mutex
@@ -307,6 +312,7 @@ func (m *Media) recvLoop() {
 		m.mu.Lock()
 		m.remote = addr // symmetric RTP: reply to wherever the audio comes from
 		m.mu.Unlock()
+		m.heard.Store(true)
 		if pt == m.dtmfPT {
 			// One key press arrives as several packets sharing a timestamp.
 			ts := binary.BigEndian.Uint32(buf[4:])
@@ -356,6 +362,9 @@ func (m *Media) sendLoop() {
 		}
 		m.mu.Lock()
 		remote := m.remote
+		if listenFirst && !m.heard.Load() {
+			remote = nil
+		}
 		var payload []byte
 		if remote != nil {
 			payload = m.flow.next()
