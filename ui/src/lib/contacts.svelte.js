@@ -74,7 +74,9 @@ export async function loadContacts() {
     const k = numberKey(c.number);
     if (!k || k in names) continue;
     names[k] = c.name;
-    byKey[k] = { name: c.name, number: dialNumber(c.number), key: k, label: c.label || "", org: c.org || "" };
+    // A company's own card is named after it: the company once is enough.
+    const org = c.org && c.org.toLowerCase() !== c.name.toLowerCase() ? c.org : "";
+    byKey[k] = { name: c.name, number: dialNumber(c.number), key: k, label: c.label || "", org };
     list.push(byKey[k]);
   }
   list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));

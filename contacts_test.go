@@ -47,6 +47,9 @@ const iosVCards = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Alex;;;\r\nFN:Alex Doe\r\
 	"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:No Number\r\nEMAIL:a@b.c\r\nEND:VCARD\r\n"
 
 // An iPhone's own labels, in groups, and a custom one, with a company.
+// A company's card from an iPhone: named after the company.
+const companyCard = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nFN:Acme Power\r\nORG:Acme Power;\r\nX-ABShowAs:COMPANY\r\nTEL;type=MAIN:042 00009920\r\nEND:VCARD\r\n"
+
 const appleLabels = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Roe;Kim;;;\r\nFN:Kim Roe\r\nORG:Acme Textiles;\r\n" +
 	"item1.TEL;type=pref:0333 0000222\r\nitem1.X-ABLabel:_$!<Mobile>!$_\r\n" +
 	"item2.TEL:042 30000321\r\nitem2.X-ABLabel:_$!<WorkFAX>!$_\r\n" +
@@ -58,7 +61,7 @@ const oldVCard = "BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRI
 
 func TestParseVCards(t *testing.T) {
 	var got []contact
-	if err := parseVCards(strings.NewReader(iosVCards+oldVCard+appleLabels), func(c contact) { got = append(got, c) }); err != nil {
+	if err := parseVCards(strings.NewReader(iosVCards+oldVCard+appleLabels+companyCard), func(c contact) { got = append(got, c) }); err != nil {
 		t.Fatal(err)
 	}
 	want := []contact{
@@ -71,6 +74,7 @@ func TestParseVCards(t *testing.T) {
 		{"Kim Roe", "042 30000321", "work fax", "Acme Textiles"},
 		{"Kim Roe", "0300 0000456", "Spare", "Acme Textiles"},
 		{"Kim Roe", "0321 0000555", "iPhone", "Acme Textiles"},
+		{"Acme Power", "042 00009920", "main", ""}, // the company only once
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)

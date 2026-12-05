@@ -358,18 +358,29 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .recent .callback svg { width: 20px; height: 20px; fill: currentColor; }
 .list.recents { gap: 0; }
 .recent { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.recent.static { cursor: default; }
 .recent .org { font-weight: 400; color: var(--muted); }
 .recent.open .caller { white-space: normal; }
+.recent.open .org { display: block; font-size: 0.9rem; }
+.recent.open .org .sep { display: none; }
+/* An opened row gives the full date and time below instead. */
+.recent.open .time { display: none; }
+.recent.open .caller { grid-column: 2 / span 2; }
+.recent .caller .copy { display: inline-grid; vertical-align: middle; margin: -6px 0 -6px 2px; }
 .recent.missed .org { color: var(--muted); }
-.recent .details { grid-column: 2 / span 3; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-top: 8px; }
+/* Labels, numbers and their copy icons in columns, so the numbers line up. */
+.recent .details { grid-column: 2 / span 3; display: grid; grid-template-columns: auto auto auto 1fr; align-items: center; column-gap: 10px; padding-top: 6px; }
+.recent .number-line { display: contents; }
+.recent .details .at { grid-column: 1 / -1; }
+.recent .details.unlabelled { grid-template-columns: auto auto 1fr; }
+.recent .details.unlabelled .label { display: none; }
 .recent .saved-number {
   border: 0; background: none; padding: 6px 0; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: left;
 }
-.recent .saved-number .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; margin-right: 6px; }
-.recent .saved-number .this { color: var(--muted); font-size: 0.8rem; margin-left: 8px; }
+.recent .details .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+.recent .this { color: var(--muted); font-size: 0.8rem; }
 .recent .at { color: var(--muted); font-size: 0.85rem; padding: 4px 0; }
-.recent .copy { padding: 6px 0; }
+.recent .copy { padding: 6px 4px; margin-left: -6px; }
+.recent .copy svg { width: 18px; height: 18px; }
 
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 .error { color: var(--red); }

@@ -212,6 +212,9 @@ func parseVCards(r io.Reader, add func(contact)) error {
 			if who == "" {
 				who, company = org, ""
 			}
+			if strings.EqualFold(who, company) {
+				company = "" // a company's own card, named after it
+			}
 			if who == "" {
 				return
 			}

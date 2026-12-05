@@ -33,31 +33,22 @@
 
   // The call opened to show its details, by id: one at a time.
   let open = $state(null);
-  let copied = $state(false);
-
-  // A row opens only when it has more to show: a contact's numbers, more of
-  // when it was, or a number to copy.
-  const hasDetails = (c) => !!contactOf(c.number) || !!moreWhen(new Date(c.time)) || (dialable.test(c.number) && !!navigator.clipboard?.writeText);
+  let copied = $state(""); // the number just copied, shown with a tick
+  const canCopy = !!navigator.clipboard?.writeText;
 
   function toggle(c) {
-    if (!hasDetails(c)) return;
     open = open === c.id ? null : c.id;
-    copied = false;
+    copied = "";
   }
 
-  // What the row's short time leaves out: nothing for today, the time
-  // for yesterday and older dates, the date too for a weekday name.
-  function moreWhen(d) {
-    const short = shortWhen(d);
-    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    if (short === time) return "";
-    if (short === d.toLocaleDateString([], { weekday: "long" })) return formatWhen(d);
-    return time;
-  }
+  // The full date and time of a call, for its opened row.
+  const fullWhen = (d) =>
+    d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
   async function copy(number) {
     await navigator.clipboard?.writeText(number).catch(() => {});
-    copied = true;
+    copied = number;
+    setTimeout(() => copied === number && (copied = ""), 1500);
   }
 
   const page = 50; // as the server pages the log
@@ -82,7 +73,7 @@
       }
       failed = false;
       // Looking at the list catches up on missed calls; ones new since
-      // the last look stay marked while it\x27s open.
+      // the last look stay marked while it's open.
       if (list.length && document.visibilityState === "visible") {
         post("/api/calls/seen", { id: list[0].id }).then(refreshUnread, () => {});
       }
@@ -136,6 +127,18 @@
   });
 </script>
 
+{#snippet copyButton(number)}
+  {#if canCopy}
+    <button class="icon copy" aria-label={"Copy " + formatNumber(number)} title="Copy" onclick={(e) => (e.stopPropagation(), copy(number))}>
+      {#if copied === number}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
+      {:else}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z"/></svg>
+      {/if}
+    </button>
+  {/if}
+{/snippet}
+
 {#if failed}
   <p class="empty error">Couldn't load the call log.</p>
 {:else if list && list.length === 0}
@@ -150,11 +153,10 @@
         class:missed={c.result === "missed"}
         class:new={c.new}
         class:open={open === c.id}
-        class:static={!hasDetails(c)}
-        aria-expanded={hasDetails(c) ? open === c.id : undefined}
+        aria-expanded={open === c.id}
         onclick={() => toggle(c)}
         onkeydown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(c))}
-        tabindex={hasDetails(c) ? 0 : undefined}
+        tabindex="0"
       >
         <div class="dir" title={c.direction === "in" ? "Incoming" : "Outgoing"}>
           {#if c.direction === "in"}
@@ -163,7 +165,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v2h8.6L4.3 18.3l1.4 1.4L19 6.4V15h2V3z"/></svg>
           {/if}
         </div>
-        <div class="caller">{#if c.new}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if saved?.org}<span class="org">{" · " + saved.org}</span>{/if}</div>
+        <div class="caller">{#if c.new}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if open === c.id && !saved && dialable.test(c.number)}{@render copyButton(c.number)}{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
         <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{shortWhen(new Date(c.time))}</time>
         <div class="when">{summary(c)}</div>
         {#if dialable.test(c.number)}
@@ -173,18 +175,19 @@
         {/if}
         {#if open === c.id}
           {@const numbers = saved ? numbersOf(saved) : []}
-          {@const extra = moreWhen(new Date(c.time))}
-          <div class="details">
+          <div class="details" class:unlabelled={!numbers.some((n) => n.label)}>
             {#each numbers as n (n.key)}
-              <button class="saved-number" onclick={(e) => (e.stopPropagation(), onCallBack(n.number))}>
-                {#if n.label}<span class="label">{n.label}</span>{/if}{formatNumber(n.number)}
-                {#if numbers.length > 1 && n.key === saved.key}<span class="this">this call</span>{/if}
-              </button>
+              <div class="number-line">
+                <span class="label">{n.label}</span>
+                <button class="saved-number" aria-label={"Call " + (n.label ? n.label + " " : "") + formatNumber(n.number)} onclick={(e) => (e.stopPropagation(), onCallBack(n.number))}>
+                  {formatNumber(n.number)}
+                </button>
+                {@render copyButton(n.number)}
+                {#if !canCopy}<span></span>{/if}
+                <span class="this">{numbers.length > 1 && n.key === saved?.key ? "this call" : ""}</span>
+              </div>
             {/each}
-            {#if extra}<div class="at">{extra}</div>{/if}
-            {#if dialable.test(c.number) && navigator.clipboard?.writeText}
-              <button class="link copy" onclick={(e) => (e.stopPropagation(), copy(c.number))}>{copied ? "Copied" : "Copy number"}</button>
-            {/if}
+            <div class="at">{fullWhen(new Date(c.time))}</div>
           </div>
         {/if}
       </li>
