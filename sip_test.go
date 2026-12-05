@@ -148,3 +148,16 @@ func TestRTPPortRing(t *testing.T) {
 	d.Close()
 	e.Close()
 }
+
+func TestSDPDirection(t *testing.T) {
+	base := "v=0\r\nc=IN IP4 10.1.1.1\r\nt=0 0\r\n"
+	for _, tc := range []struct{ sdp, want string }{
+		{base + "m=audio 4000 RTP/AVP 8\r\n", "sendrecv"},
+		{base + "a=sendonly\r\nm=audio 4000 RTP/AVP 8\r\n", "sendonly"},
+		{base + "a=sendonly\r\nm=audio 4000 RTP/AVP 8\r\na=inactive\r\n", "inactive"},
+	} {
+		if o := parseSDP(tc.sdp); o == nil || o.dir != tc.want {
+			t.Errorf("%q: got %+v, want %s", tc.sdp, o, tc.want)
+		}
+	}
+}

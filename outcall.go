@@ -179,7 +179,7 @@ func (p *Phone) onProvisional(c *Call, m *Msg) {
 	}
 	sdp := "no SDP"
 	if o := parseSDP(m.Body); o != nil {
-		sdp = fmt.Sprintf("SDP audio at %s:%d", o.ip, o.port)
+		sdp = o.String()
 	}
 	log.Printf("outgoing call: %s (%s, P-Early-Media: %q)", m.First, sdp, m.Get("p-early-media"))
 	if c.state == "calling" {
@@ -215,6 +215,11 @@ func (p *Phone) onAnswered(c *Call, m *Msg) {
 		p.hangup()
 		return
 	}
+	sdp := "no SDP"
+	if o := parseSDP(m.Body); o != nil {
+		sdp = o.String()
+	}
+	log.Printf("outgoing call answered: %s (%s)", m.First, sdp)
 	if m.Body != "" {
 		p.connectMedia(c, m.Body)
 	}
@@ -333,12 +338,16 @@ func (p *Phone) connectMedia(c *Call, body string) {
 	}
 	remote := &net.UDPAddr{IP: net.ParseIP(o.ip), Port: o.port}
 	if c.media != nil {
+		if !c.media.Remote().IP.Equal(remote.IP) || c.media.Remote().Port != remote.Port {
+			log.Printf("audio: now sending to %s", remote)
+		}
 		c.media.SetRemote(remote)
 		return
 	}
 	if c.rtp == nil {
 		return
 	}
+	log.Printf("audio: sending payload type %d from port %d to %s", pt, udpPort(c.rtp), remote)
 	c.media = startMedia(c.rtp, remote, pt, dtmfPT(o), c.flow)
 	c.rtp, c.pt = nil, pt // the media owns the socket now
 }

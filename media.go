@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -18,12 +19,14 @@ type sdpOffer struct {
 	port   int
 	pts    []int
 	rtpmap map[int]string // payload type -> lowercase "encoding/clock"
+	dir    string         // sendrecv, sendonly, recvonly or inactive
 }
 
 // parseSDP returns the first audio stream of an SDP body, or nil.
 func parseSDP(body string) *sdpOffer {
 	o := &sdpOffer{rtpmap: map[int]string{}}
 	sessIP, mediaIP := "", ""
+	sessDir, mediaDir := "", ""
 	inAudio := false
 	for _, l := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		l = strings.TrimSpace(l)
@@ -50,6 +53,12 @@ func parseSDP(body string) *sdpOffer {
 			} else if o.port == 0 {
 				sessIP = ip
 			}
+		case l == "a=sendrecv" || l == "a=sendonly" || l == "a=recvonly" || l == "a=inactive":
+			if inAudio {
+				mediaDir = l[2:]
+			} else if o.port == 0 {
+				sessDir = l[2:]
+			}
 		case inAudio && strings.HasPrefix(l, "a=rtpmap:"):
 			ptStr, enc, ok := strings.Cut(strings.TrimPrefix(l, "a=rtpmap:"), " ")
 			if pt, err := strconv.Atoi(ptStr); ok && err == nil {
@@ -61,10 +70,16 @@ func parseSDP(body string) *sdpOffer {
 	if o.ip == "" {
 		o.ip = sessIP
 	}
+	o.dir = cmp.Or(mediaDir, sessDir, "sendrecv")
 	if o.port == 0 || o.ip == "" {
 		return nil
 	}
 	return o
+}
+
+// String describes the audio stream for the log.
+func (o *sdpOffer) String() string {
+	return fmt.Sprintf("SDP audio at %s:%d, payload types %v, %s", o.ip, o.port, o.pts, o.dir)
 }
 
 // choosePT picks G.711 A-law, then u-law.
@@ -172,6 +187,7 @@ type Media struct {
 	stopOnce   sync.Once
 	received   atomic.Int64
 	sent       atomic.Int64
+	sendErrs   atomic.Int64
 	finishedAt atomic.Int64 // unix nanos when the flow finished
 }
 
@@ -223,6 +239,13 @@ func (m *Media) SetRemote(addr *net.UDPAddr) {
 	m.mu.Lock()
 	m.remote = addr
 	m.mu.Unlock()
+}
+
+// Remote is where the audio is being sent.
+func (m *Media) Remote() *net.UDPAddr {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.remote
 }
 
 // SetFlow connects the call's audio to a different flow, e.g. when a web
@@ -404,8 +427,11 @@ func (m *Media) sendLoop() {
 		binary.BigEndian.PutUint32(pkt[4:], ts)
 		binary.BigEndian.PutUint32(pkt[8:], ssrc)
 		copy(pkt[12:], payload)
-		if _, err := m.conn.WriteToUDP(pkt, remote); err == nil {
-			m.sent.Add(1)
+		_, err := m.conn.WriteToUDP(pkt, remote)
+		if err == nil && m.sent.Add(1) == 1 {
+			log.Printf("first packet sent from audio port %d to %s", udpPort(m.conn), remote)
+		} else if err != nil && m.sendErrs.Add(1) == 1 {
+			log.Printf("audio send failed: %v", err)
 		}
 		seq++
 		switch {
