@@ -103,6 +103,8 @@ type Phone struct {
 	call       *Call
 	ringFor    time.Duration
 	inRequest  bool
+	registered bool            // the line is registered with the provider
+	regSince   time.Time       // when registered last changed
 	line       lineState       // last published to web pages
 	onLine     func(lineState) // called on line state changes
 	watchers   atomic.Int32    // web pages watching the line
@@ -607,16 +609,20 @@ func main() {
 	if err != nil {
 		log.Fatalf("can't open SIP port: %v", err)
 	}
-	granted, ok := p.register(regExpires)
-	if !ok {
-		log.Fatal("registration failed")
-	}
 	if publicURL != "" {
 		startWeb(p)
 	}
-	log.Printf("registered for %ds; staying up until stopped", granted)
-
-	refreshAt := time.Now().Add(refreshDelay(granted))
+	// Without a registration the web UI stays up to say so, and registering
+	// is retried until it works.
+	refreshAt := time.Now().Add(regRetry)
+	if granted, ok := p.register(regExpires); ok {
+		log.Printf("registered for %ds; staying up until stopped", granted)
+		refreshAt = time.Now().Add(refreshDelay(granted))
+		p.setRegistered(true)
+	} else {
+		log.Printf("registration failed, retrying in %s", regRetry)
+		p.setRegistered(false)
+	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	reason := ""
@@ -635,10 +641,12 @@ func main() {
 		case <-tick.C:
 			p.tick()
 			if time.Now().After(refreshAt) {
-				if g, ok := p.register(regExpires); ok {
+				g, ok := p.register(regExpires)
+				p.setRegistered(ok)
+				if ok {
 					refreshAt = time.Now().Add(refreshDelay(g))
 				} else {
-					log.Printf("registration refresh failed, retrying in %s", regRetry)
+					log.Printf("registration failed, retrying in %s", regRetry)
 					refreshAt = time.Now().Add(regRetry)
 				}
 			}
@@ -647,6 +655,10 @@ func main() {
 
 	log.Printf("%s: hanging up any call and deregistering", reason)
 	p.hangup()
+	if !p.registered {
+		log.Print("not registered, nothing to undo")
+		return
+	}
 	if _, ok := p.register(0); ok {
 		log.Print("deregistered cleanly")
 	} else {

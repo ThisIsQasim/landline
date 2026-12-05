@@ -532,6 +532,10 @@ func (ws *webServer) hangup(call *Call) {
 
 // ---- the line -------------------------------------------------------------
 
+// linePing is how often the line stream pings an open page. The page treats
+// three missed pings as a lost connection.
+const linePing = 15 * time.Second
+
 // publishLine passes a line state change to every open page. It runs on the
 // phone's loop, so it never waits on a slow page: one that falls behind
 // skips to the latest state.
@@ -578,9 +582,9 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	// A comment now and then keeps proxies from closing an idle stream, and
-	// notices a page that went away.
-	keepalive := time.NewTicker(25 * time.Second)
+	// A ping now and then keeps proxies from closing an idle stream, notices
+	// a page that went away, and tells the page its link to us still works.
+	keepalive := time.NewTicker(linePing)
 	defer keepalive.Stop()
 	for {
 		select {
@@ -592,7 +596,7 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 				return
 			}
 		case <-keepalive.C:
-			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+			if _, err := io.WriteString(w, "event: ping\ndata: 1\n\n"); err != nil {
 				return
 			}
 		}

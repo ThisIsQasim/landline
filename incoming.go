@@ -17,20 +17,30 @@ import (
 // ringFor.
 var browserRing = 20 * time.Second
 
-// lineState is what open pages are told about the incoming call.
+// lineState is what open pages are told about the line: whether it's
+// registered, and the incoming call.
 type lineState struct {
 	ID     string `json:"id,omitempty"` // tells calls apart
 	State  string `json:"state"`        // idle, ringing, voicemail, answered
 	Number string `json:"number,omitempty"`
-	User   string `json:"user,omitempty"` // who answered
+	User   string `json:"user,omitempty"`  // who answered
+	SIP    string `json:"sip,omitempty"`   // registered or down
+	Since  int64  `json:"since,omitempty"` // when SIP last changed, Unix ms
 }
 
 func (p *Phone) lineNow() lineState {
+	s := lineState{State: "idle", SIP: "down"}
+	if p.registered {
+		s.SIP = "registered"
+	}
+	if !p.regSince.IsZero() {
+		s.Since = p.regSince.UnixMilli()
+	}
 	c := p.call
 	if c == nil || c.outgoing || c.state == "ended" {
-		return lineState{State: "idle"}
+		return s
 	}
-	s := lineState{ID: c.callID, Number: callerNumber(c.caller)}
+	s.ID, s.Number = c.callID, callerNumber(c.caller)
 	switch {
 	case c.state == "ringing":
 		s.State = "ringing"
@@ -40,6 +50,19 @@ func (p *Phone) lineNow() lineState {
 		s.State = "voicemail"
 	}
 	return s
+}
+
+// setRegistered records whether the line is registered, and tells open
+// pages when that changes.
+func (p *Phone) setRegistered(ok bool) {
+	if ok == p.registered && !p.regSince.IsZero() {
+		return
+	}
+	p.registered, p.regSince = ok, time.Now()
+	if !ok {
+		log.Print("the line is not registered: calls can't come in or go out")
+	}
+	p.publish()
 }
 
 // publish tells open pages when the line state changes.

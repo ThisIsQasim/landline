@@ -196,3 +196,20 @@ func TestLineStream(t *testing.T) {
 		t.Fatalf("signed out: %d, want 401", r2.StatusCode)
 	}
 }
+
+func TestRegistrationOnLine(t *testing.T) {
+	var got []lineState
+	p := &Phone{onLine: func(s lineState) { got = append(got, s) }}
+	p.setRegistered(true)
+	p.setRegistered(true) // no change, nothing to tell
+	p.setRegistered(false)
+	if len(got) != 2 {
+		t.Fatalf("published %d states, want 2: %+v", len(got), got)
+	}
+	if got[0].SIP != "registered" || got[0].State != "idle" || got[0].Since == 0 {
+		t.Fatalf("first %+v", got[0])
+	}
+	if got[1].SIP != "down" || got[1].Since < got[0].Since {
+		t.Fatalf("second %+v", got[1])
+	}
+}

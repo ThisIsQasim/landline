@@ -24,7 +24,7 @@ All settings come from the environment.
 | `SIP_DOMAIN` | required | SIP domain |
 | `USER_AGENT` | `landline/1.0` | User-Agent header on SIP requests |
 | `REGISTER_EXPIRES` | `600` | Registration time requested, in seconds |
-| `REGISTER_RETRY` | `30s` | Wait before retrying a failed renewal |
+| `REGISTER_RETRY` | `30s` | Wait before retrying a failed registration |
 | `RING_FOR` | `3s` | Ring time before the voicemail answers |
 | `BROWSER_RING` | `20s` | Ring time before the voicemail answers while a web page is open to answer |
 | `PROMPTS_DIR` | `/data/prompts` | Prompt audio |
@@ -36,7 +36,7 @@ All settings come from the environment.
 
 With no PIN set, `*` does nothing.
 
-The client stays registered, renewing as needed, until it gets SIGINT, SIGTERM or SIGHUP. Then it hangs up any call and deregisters. SIGKILL can't be caught, so after one the registration lapses on its own within `REGISTER_EXPIRES` seconds.
+The client registers at start and renews as needed. A failed registration is retried every `REGISTER_RETRY`, and meanwhile the web UI shows the line as down. It stays up until it gets SIGINT, SIGTERM or SIGHUP. Then it hangs up any call and deregisters. SIGKILL can't be caught, so after one the registration lapses on its own within `REGISTER_EXPIRES` seconds.
 
 ## Build
 
