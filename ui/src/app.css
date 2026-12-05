@@ -465,4 +465,4 @@ main.fill > .dialer { flex: 1; align-content: end; }
 }
 
 /* The handset: filled, with a stroke to round its corners. */
-svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: currentColor; stroke-width: 0.75; stroke-linejoin: round; }
