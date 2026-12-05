@@ -62,7 +62,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
   z-index: 2;
 }
 
-.bar h1 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .health {
@@ -94,19 +102,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 0;
   border-radius: 8px;
   background: none;
-  padding: 6px 6px 6px 10px;
+  padding: 6px 10px;
   font-size: 0.9rem;
   color: var(--muted);
 }
 .user:hover, .user[aria-expanded="true"] { background: var(--key); color: var(--text); }
 .user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
 .menu {
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  min-width: 160px;
-  padding: 6px;
+  min-width: 100%;
+  width: max-content;
+  padding: 4px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -119,7 +127,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 0;
   border-radius: 8px;
   background: none;
-  padding: 10px 12px;
+  padding: 9px 6px 9px 12px;
   text-align: left;
   font-size: 0.95rem;
   color: var(--red);

@@ -107,7 +107,7 @@
 
 <header class="bar">
   <div class="brand">
-    <h1>Phone</h1>
+    <h1 class="sr-only">Phone</h1>
     {#if view === "app"}
       <span class="health {health}" role="status" title={healthDetail}>
         <span class="dot" aria-hidden="true"></span>{healthLabel[health]}
@@ -123,7 +123,6 @@
         onclick={() => (menuOpen = !menuOpen)}
       >
         <span>{me.name}</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
       </button>
       {#if menuOpen}
         <div class="menu" role="menu">
