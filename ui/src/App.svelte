@@ -20,6 +20,24 @@
   let updateSW;
   let wide = $state(false); // room for all three at once: columns instead of tabs
 
+  // On a call through the phone's receiver, holding it to your ear turns it
+  // sideways: the screen then goes black, which an OLED screen shows as off,
+  // and touches do nothing, so a cheek can't hang up. A double tap or turning
+  // it upright brings the call back.
+  let landscape = $state(false);
+  let woken = $state(false);
+  const earpiece = $derived(/receiver|earpiece/i.test(devices.speakers.find((d) => d.id === devices.speaker)?.label || ""));
+  const atEar = $derived(call.active && earpiece && landscape && !woken);
+  $effect(() => {
+    if (!landscape || !call.active) woken = false;
+  });
+  let lastTap = 0;
+  function tapBlank() {
+    const now = Date.now();
+    if (now - lastTap < 400) woken = true;
+    lastTap = now;
+  }
+
   const tabs = [
     { id: "recents", label: "Recents" },
     { id: "dialer", label: "Call" },
@@ -161,6 +179,9 @@
     const mq = matchMedia("(min-width: 1100px)");
     wide = mq.matches;
     mq.addEventListener("change", (e) => (wide = e.matches));
+    const turned = matchMedia("(orientation: landscape)");
+    landscape = turned.matches;
+    turned.addEventListener("change", (e) => (landscape = e.matches));
     try {
       me = await getJSON("/api/me");
     } catch (e) {
@@ -370,4 +391,9 @@
       </nav>
     {/if}
   </div>
+{/if}
+
+{#if atEar}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="at-ear" aria-label="Call screen off. Double-tap to show it." onpointerup={tapBlank} oncontextmenu={(e) => e.preventDefault()}></div>
 {/if}

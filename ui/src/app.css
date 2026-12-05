@@ -227,7 +227,7 @@ main { max-width: 560px; margin: 0 auto; width: 100%; padding: 16px 16px max(24p
 .tab svg { width: 24px; height: 24px; fill: currentColor; }
 .tab .stroke { fill: none; stroke: currentColor; stroke-width: 2; }
 .tab[aria-current="page"] { color: var(--accent); }
-.tab .icon { position: relative; display: grid; }
+.tab .icon { position: relative; display: grid; color: inherit; } /* the tab's colour, not the icon buttons' */
 .badge, .count {
   min-width: 18px;
   height: 18px;
@@ -526,6 +526,18 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .fill .incall.keys .sent-keys { margin-top: 32px; }
 }
 
+/* A phone on its side: too short for the full call screen, so it drops the
+   avatar and tightens up to keep the buttons above the tabs. */
+@media (orientation: landscape) and (max-height: 500px) {
+  main { padding-top: 4px; }
+  .incall, .incall.keys { gap: 10px; padding-top: 0; }
+  .incall-head, .fill .incall-head { padding-top: 0; gap: 4px; }
+  .incall .avatar { display: none; }
+  .incall-number { font-size: 1.5rem; }
+  .fill > .incall { justify-content: flex-start; }
+  .fill .incall-actions, .fill .incall.keys .sent-keys { margin-top: 12px; }
+}
+
 /* The handset: filled, with a stroke to round its corners. */
 svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: currentColor; stroke-width: 0.75; stroke-linejoin: round; }
 
@@ -552,3 +564,15 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
 #number.longer { font-size: 1.15rem; }
 /* The call column's heading lines up with the keypad under it. */
 .columns .col.fill > .col-title { width: 100%; max-width: 300px; margin-inline: auto; }
+
+/* The call screen held to an ear: black, which OLED shows as off. */
+.at-ear {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #000;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
