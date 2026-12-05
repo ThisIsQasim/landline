@@ -20,3 +20,12 @@ export function formatWhen(d) {
 }
 
 export const dialable = /^\+?\d{3,20}$/;
+
+// A moment, as briefly as is clear: the time today, else the day and time.
+export function since(ms) {
+  const d = new Date(ms);
+  if (d.toDateString() === new Date().toDateString()) {
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  return formatWhen(d);
+}

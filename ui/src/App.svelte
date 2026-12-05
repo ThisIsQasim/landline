@@ -4,7 +4,7 @@
   import { getJSON, SignedOut } from "./lib/api.js";
   import { call, answerCall } from "./lib/call.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
-  import { callerName } from "./lib/format.js";
+  import { callerName, since } from "./lib/format.js";
   import IncomingCall from "./IncomingCall.svelte";
   import Messages from "./Messages.svelte";
   import Recents from "./Recents.svelte";
@@ -49,6 +49,23 @@
   const ringing = $derived(view === "app" && line.state === "ringing" && !call.active);
   const onVoicemail = $derived(view === "app" && line.state === "voicemail" && !call.active);
 
+  // Whether calls can work: this page reaches the server, and the server's
+  // line is registered.
+  const health = $derived(
+    line.link === "down" ? "offline"
+    : line.link === "connecting" ? "checking"
+    : line.sip === "registered" ? "ready"
+    : line.sip === "down" ? "down"
+    : "checking"
+  );
+  const healthLabel = { ready: "Line ready", down: "Line down", offline: "Not connected", checking: "Checking line" };
+  const healthDetail = $derived(
+    health === "ready" ? `Registered since ${since(line.since)}`
+    : health === "down" ? `Not registered since ${since(line.since)}`
+    : health === "offline" ? "Can't reach the phone server"
+    : "Waiting for the phone server"
+  );
+
   $effect(() => {
     if (ringing) {
       startRingtone();
@@ -89,7 +106,14 @@
 <svelte:window onclick={closeMenu} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)} />
 
 <header class="bar">
-  <h1>Phone</h1>
+  <div class="brand">
+    <h1>Phone</h1>
+    {#if view === "app"}
+      <span class="health {health}" role="status" title={healthDetail}>
+        <span class="dot" aria-hidden="true"></span>{healthLabel[health]}
+      </span>
+    {/if}
+  </div>
   {#if me}
     <div class="who">
       <button
@@ -136,6 +160,15 @@
 
 {#if view === "app"}
   <div class="dock">
+    {#if health === "down"}
+      <div class="banner problem">
+        <span><strong>Line down</strong> since {since(line.since)}. Calls can't come in or go out.</span>
+      </div>
+    {:else if health === "offline"}
+      <div class="banner problem offline">
+        <span><strong>Can't reach the phone.</strong> Reconnecting…</span>
+      </div>
+    {/if}
     {#if updateReady}
       <div class="banner">
         <span>A new version is available.</span>

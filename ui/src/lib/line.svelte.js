@@ -1,38 +1,70 @@
-// The incoming call, as the server reports it: idle, ringing, voicemail (the
-// voicemail answered and the caller is on it), or answered (by someone on
-// the web).
-export const line = $state({ id: "", state: "idle", number: "", user: "" });
+// The line, as the server reports it.
+//   state: the incoming call: idle, ringing, voicemail (the voicemail
+//     answered and the caller is on it), or answered (by someone on the web)
+//   sip: registered or down, or "" before the server has said
+//   since: when sip last changed, in Unix ms
+//   link: this page's stream from the server: connecting (not heard from
+//     it yet), up, or down (lost, reconnecting)
+export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, link: "connecting" });
+
+// The server pings every 15 seconds; three missed pings mean the stream is
+// dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
+const stale = 45000;
 
 let source = null;
 let retry = null;
+let watchdog = null;
+
+function heard() {
+  line.link = "up";
+  clearTimeout(watchdog);
+  watchdog = setTimeout(reconnect, stale);
+}
+
+function lost() {
+  line.link = "down";
+  line.state = "idle";
+}
+
+function reconnect() {
+  lost();
+  source?.close();
+  source = null;
+  clearTimeout(retry);
+  retry = setTimeout(watchLine, 5000);
+}
 
 export function watchLine() {
   if (source) return;
+  clearTimeout(retry);
   source = new EventSource("/api/line");
   source.onmessage = (e) => {
+    heard();
     const s = JSON.parse(e.data);
     line.id = s.id || "";
     line.state = s.state;
     line.number = s.number || "";
     line.user = s.user || "";
+    line.sip = s.sip || "";
+    line.since = s.since || 0;
   };
+  source.addEventListener("ping", heard);
   source.onerror = () => {
     // The browser reconnects by itself after a dropped stream, but gives up
     // after an error response (a restart, a proxy error); start over then.
-    line.state = "idle";
-    if (source.readyState === EventSource.CLOSED) {
-      source = null;
-      clearTimeout(retry);
-      retry = setTimeout(watchLine, 5000);
-    }
+    clearTimeout(watchdog);
+    if (source.readyState === EventSource.CLOSED) reconnect();
+    else lost();
   };
 }
 
 export function stopWatching() {
   clearTimeout(retry);
+  clearTimeout(watchdog);
   source?.close();
   source = null;
   line.state = "idle";
+  line.link = "connecting";
 }
 
 // Has the voicemail answer the ringing call now.

@@ -8,6 +8,7 @@
   --accent-text: #ffffff;
   --green: #16a34a;
   --red: #dc2626;
+  --amber: #b45309;
   --key: #eef0f4;
   --key-active: #dfe3ea;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
@@ -27,6 +28,7 @@
     --accent-text: #0b0d10;
     --green: #22c55e;
     --red: #ef4444;
+    --amber: #f59e0b;
     --key: #222730;
     --key-active: #2d333e;
     --shadow: none;
@@ -61,6 +63,27 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .bar h1 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  background: var(--key);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.health .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.health.ready .dot { background: var(--green); }
+.health.down { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.health.offline { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.health.checking .dot { animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .health.checking .dot { animation: none; } }
 
 .who { position: relative; min-width: 0; }
 .user {
@@ -420,3 +443,6 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .banner.onvoicemail { background: var(--accent); color: var(--accent-text); font-weight: 600; border-top: 0; }
 .banner.onvoicemail span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner.onvoicemail .link { color: inherit; text-decoration: underline; flex: none; }
+.banner.problem { background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
+.banner.problem.offline { background: color-mix(in srgb, var(--amber) 12%, var(--surface)); }
+.banner.problem strong { font-weight: 650; }
