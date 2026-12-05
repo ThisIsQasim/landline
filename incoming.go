@@ -26,10 +26,11 @@ type lineState struct {
 	User   string `json:"user,omitempty"`  // who answered
 	SIP    string `json:"sip,omitempty"`   // registered or down
 	Since  int64  `json:"since,omitempty"` // when SIP last changed, Unix ms
+	Log    int64  `json:"log,omitempty"`   // the newest call log entry
 }
 
 func (p *Phone) lineNow() lineState {
-	s := lineState{State: "idle", SIP: "down"}
+	s := lineState{State: "idle", SIP: "down", Log: logged.Load()}
 	if p.registered {
 		s.SIP = "registered"
 	}

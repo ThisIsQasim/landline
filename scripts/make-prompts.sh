@@ -10,14 +10,15 @@ mkdir -p "$OUT"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 URDU=ur_PK-aegis_female-medium
+URDU_LENGTH=0.75 # the Urdu voice is slow at its default pace
 # Write lowercase "pin": Piper spells out "PIN" letter by letter.
-tts() { # tts file text [voice]
-  sudo docker run --rm -i python:3.12-slim sh -s -- "$2" "${3:-}" \
+tts() { # tts file text [voice] [length scale]
+  sudo docker run --rm -i python:3.12-slim sh -s -- "$2" "${3:-}" "${4:-}" \
     < scripts/make-greeting.sh > "$1"
 }
 gen() { tts "$OUT/$1.alaw" "$2"; }
 gen2() { # English, then Urdu
-  tts "$TMP/$1.en" "$2" && tts "$TMP/$1.ur" "$3" "$URDU" &&
+  tts "$TMP/$1.en" "$2" && tts "$TMP/$1.ur" "$3" "$URDU" "$URDU_LENGTH" &&
     cat "$TMP/$1.en" "$TMP/$1.ur" > "$OUT/$1.alaw"
 }
 gen2 greeting "You have reached this number. Please leave a message after the tone, and press any key when you are done." \

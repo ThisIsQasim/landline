@@ -4,14 +4,16 @@
 #   sudo docker run --rm -i python:3.12-slim sh -s -- "Your message." [voice] \
 #     < scripts/make-greeting.sh > greeting.alaw
 #
-# The voice defaults to en_US-lessac-medium; any Piper voice name works.
+# The voice defaults to en_US-lessac-medium; any Piper voice name works. The
+# optional third argument is Piper's length scale: below 1 speaks faster.
 set -e
 TEXT="${1:-Hello, you have reached this number. This call is being answered automatically. Please try again later. Goodbye.}"
 VOICE="${2:-en_US-lessac-medium}"
+LENGTH="${3:-1}"
 pip install -q piper-tts >/dev/null 2>&1
 cd /tmp
 python3 -m piper.download_voices "$VOICE" >/dev/null 2>&1
-printf '%s\n' "$TEXT" | python3 -m piper -m "$VOICE.onnx" -f msg.wav >/dev/null 2>&1
+printf '%s\n' "$TEXT" | python3 -m piper -m "$VOICE.onnx" --length-scale "$LENGTH" -f msg.wav >/dev/null 2>&1
 python3 - <<'PY'
 import audioop, wave, sys
 w = wave.open("/tmp/msg.wav")

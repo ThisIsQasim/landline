@@ -631,6 +631,9 @@ func main() {
 		log.Fatalf("can't open SIP port: %v", err)
 	}
 	if publicURL != "" {
+		if _, err := callDB(); err != nil {
+			log.Printf("call log: %v", err)
+		}
 		startWeb(p)
 	}
 	// Without a registration the web UI stays up to say so, and registering

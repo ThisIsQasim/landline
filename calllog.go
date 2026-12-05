@@ -3,10 +3,12 @@ package main
 import (
 	"database/sql"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -15,6 +17,7 @@ import (
 // The call log: one row per finished call, in an SQLite database at callLogPath.
 
 type callRecord struct {
+	ID        int64   `json:"id"`
 	Time      string  `json:"time"`      // when the call started, RFC 3339
 	Direction string  `json:"direction"` // in, out
 	Number    string  `json:"number"`
@@ -23,6 +26,7 @@ type callRecord struct {
 	Seconds   float64 `json:"seconds"`           // connected time
 	User      string  `json:"user,omitempty"`    // who placed or answered the call on the web
 	Message   string  `json:"message,omitempty"` // the recording an incoming call left
+	New       bool    `json:"new,omitempty"`     // missed since the person last saw Recents
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -86,22 +90,30 @@ func logCall(c *Call, end time.Time) {
 }
 
 func insertCall(d *sql.DB, r callRecord) {
-	_, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message)
+	res, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Time, r.Direction, r.Number, r.Result, r.Detail, r.Seconds, r.User, r.Message)
 	if err != nil {
 		log.Printf("call log: %v", err)
+		return
+	}
+	if id, err := res.LastInsertId(); err == nil {
+		logged.Store(id)
 	}
 }
 
-// readCallLog returns up to limit records, newest first.
-func readCallLog(limit int) []callRecord {
+// readCallLog returns up to limit records, newest first: with before, only
+// ones older than that ID; with after, only newer ones.
+func readCallLog(limit int, before, after int64) []callRecord {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
 	d, err := callDB()
 	if err != nil {
 		log.Printf("call log: %v", err)
 		return nil
 	}
-	rows, err := d.Query(`SELECT time, direction, number, result, detail, seconds, user, message
-		FROM calls ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := d.Query(`SELECT id, time, direction, number, result, detail, seconds, user, message
+		FROM calls WHERE id < ? AND id > ? ORDER BY id DESC LIMIT ?`, before, after, limit)
 	if err != nil {
 		log.Printf("call log: %v", err)
 		return nil
@@ -110,7 +122,7 @@ func readCallLog(limit int) []callRecord {
 	var out []callRecord
 	for rows.Next() {
 		var r callRecord
-		if err := rows.Scan(&r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message); err != nil {
+		if err := rows.Scan(&r.ID, &r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message); err != nil {
 			log.Printf("call log: %v", err)
 			return out
 		}
@@ -118,6 +130,10 @@ func readCallLog(limit int) []callRecord {
 	}
 	return out
 }
+
+// logged is the newest call log entry's ID: pages reload their lists when it
+// changes.
+var logged atomic.Int64
 
 var (
 	dbMu   sync.Mutex
@@ -155,10 +171,14 @@ func callDB() (*sql.DB, error) {
 		user      TEXT NOT NULL DEFAULT '',
 		message   TEXT NOT NULL DEFAULT ''
 	)`)
+	if err == nil {
+		err = initUnread(d)
+	}
 	if err != nil {
 		d.Close()
 		return nil, err
 	}
+	logged.Store(lastCallID(d))
 	db, dbPath = d, callLogPath
 	return db, nil
 }

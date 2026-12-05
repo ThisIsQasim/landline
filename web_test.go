@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -32,6 +33,7 @@ type fakeOIDC struct {
 	key    *rsa.PrivateKey
 	name   string
 	secret string // the client secret the token endpoint expects; empty for a public client
+	sub    string // the user's subject; "u1" when empty
 
 	mu    sync.Mutex
 	codes map[string]struct{ nonce, challenge string }
@@ -87,7 +89,7 @@ func (f *fakeOIDC) token(t testing.TB, iss, nonce string) string {
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
 	signed := enc(map[string]string{"alg": "RS256", "kid": "k1"}) + "." + enc(map[string]any{
-		"iss": iss, "sub": "u1", "aud": "phone", "exp": time.Now().Add(time.Hour).Unix(),
+		"iss": iss, "sub": cmp.Or(f.sub, "u1"), "aud": "phone", "exp": time.Now().Add(time.Hour).Unix(),
 		"nonce": nonce, "name": f.name})
 	sum := sha256.Sum256([]byte(signed))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, f.key, crypto.SHA256, sum[:])
@@ -289,7 +291,23 @@ func TestUIDemo(t *testing.T) {
 	}
 	setupWeb(t, f, ui, nil)
 	publicURL = strings.TrimSuffix(publicURL, "/")
-	ui.Config.Handler = webHandler(nil)
+	// POST /demo/call has someone call while the page is open: a missed call
+	// and, with ?message=1, a message too.
+	mux := http.NewServeMux()
+	mux.Handle("/", webHandler(nil))
+	mux.HandleFunc("POST /demo/call", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		c := callRecord{Time: now.Format(time.RFC3339), Direction: "in", Number: "+923330000567", Result: "missed"}
+		if r.URL.Query().Get("message") != "" {
+			c.Result, c.Seconds = "message", 6
+			name := now.Format("20060102-150405") + "-" + c.Number + ".wav"
+			_ = os.WriteFile(filepath.Join(messagesDir, name), alawWAV(make([]byte, 48000)), 0o644)
+		}
+		d, _ := callDB()
+		insertCall(d, c)
+		writeJSON(w, map[string]int64{"log": logged.Load()})
+	})
+	ui.Config.Handler = mux
 	t.Logf("UI demo on %s", publicURL)
 	time.Sleep(time.Hour)
 }
@@ -315,7 +333,7 @@ func TestCallLog(t *testing.T) {
 	busy.report("ended", "busy")
 	logCall(busy, start.Add(4*time.Second))
 
-	got := readCallLog(10)
+	got := readCallLog(10, 0, 0)
 	want := []callRecord{
 		{Direction: "out", Number: "0510000567", Result: "not answered", Detail: "busy"},
 		{Direction: "out", Number: "03000000123", Result: "answered", Seconds: 60, User: "Sam"},
@@ -327,6 +345,7 @@ func TestCallLog(t *testing.T) {
 	}
 	for i := range want {
 		want[i].Time = start.Format(time.RFC3339)
+		got[i].ID = 0
 		if got[i] != want[i] {
 			t.Errorf("record %d = %+v, want %+v", i, got[i], want[i])
 		}

@@ -3,9 +3,10 @@
 //     answered and the caller is on it), or answered (by someone on the web)
 //   sip: registered or down, or "" before the server has said
 //   since: when sip last changed, in Unix ms
+//   log: the newest call log entry's ID, changing as calls end
 //   link: this page's stream from the server: connecting (not heard from
 //     it yet), up, or down (lost, reconnecting)
-export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, link: "connecting" });
+export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, log: 0, link: "connecting" });
 
 // The server pings every 15 seconds; three missed pings mean the stream is
 // dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
@@ -70,6 +71,7 @@ export function watchLine() {
     line.user = s.user || "";
     line.sip = s.sip || "";
     line.since = s.since || 0;
+    line.log = s.log || 0;
   };
   source.addEventListener("ping", heard);
   source.addEventListener("id", (e) => {

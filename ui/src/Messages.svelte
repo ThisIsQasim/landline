@@ -1,6 +1,8 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { getJSON, SignedOut } from "./lib/api.js";
+  import { line } from "./lib/line.svelte.js";
+  import { post, refreshUnread } from "./lib/unread.svelte.js";
   import { callerName, duration, formatWhen } from "./lib/format.js";
 
   let { onSignedOut } = $props();
@@ -32,6 +34,14 @@
     };
   });
 
+  // A call ended and went into the log, maybe leaving a message: show it.
+  let lastLog = line.log;
+  $effect(() => {
+    if (line.log === lastLog) return;
+    lastLog = line.log;
+    untrack(load);
+  });
+
   function toggle(m) {
     if (playingId === m.id) {
       if (player.paused) player.play();
@@ -40,6 +50,10 @@
     }
     playingId = m.id;
     progress = 0;
+    if (!m.heard) {
+      m.heard = true;
+      post("/api/messages/" + encodeURIComponent(m.id) + "/heard").then(refreshUnread, () => {});
+    }
     player.src = "/api/messages/" + encodeURIComponent(m.id);
     player.play();
     if ("mediaSession" in navigator) {
@@ -66,6 +80,7 @@
         progress = 0;
       }
       list = list.filter((x) => x.id !== m.id);
+      refreshUnread();
     } catch {
       alert("Couldn't delete the message. Please try again.");
     } finally {
@@ -99,7 +114,7 @@
   <ul class="list">
     {#each list as m (m.id)}
       {@const current = playingId === m.id}
-      <li class="message">
+      <li class="message" class:unheard={!m.heard}>
         <button
           class="play"
           aria-label={(current && !paused ? "Pause" : "Play") + " message from " + callerName(m.caller)}
@@ -111,7 +126,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
           {/if}
         </button>
-        <div class="caller">{callerName(m.caller)}</div>
+        <div class="caller">{#if !m.heard}<span class="dot" title="Not played"><span class="sr-only">Not played: </span></span>{/if}{callerName(m.caller)}</div>
         <div class="length">{duration(m.seconds)}</div>
         <div class="when">{formatWhen(new Date(m.time))}</div>
         <button

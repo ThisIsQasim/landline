@@ -1,10 +1,11 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { registerSW } from "virtual:pwa-register";
   import { getJSON, SignedOut } from "./lib/api.js";
   import { call, answerCall, preferMedia } from "./lib/call.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
   import { callerName, since } from "./lib/format.js";
+  import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
   import IncomingCall from "./IncomingCall.svelte";
   import Messages from "./Messages.svelte";
   import Recents from "./Recents.svelte";
@@ -30,6 +31,8 @@
 
   function signedOut() {
     stopWatching();
+    unread.messages = unread.missed = 0;
+    navigator.clearAppBadge?.().catch(() => {});
     me = null;
     view = "signin";
   }
@@ -116,6 +119,15 @@
     regReset = setTimeout(() => (reg = ""), 4000);
   }
 
+  // The counts on the tabs: checked on opening, when a call goes into the
+  // log, and on coming back to the page.
+  const counts = $derived({ messages: unread.messages, recents: unread.missed });
+  const countLabel = { messages: "not played", recents: "missed" };
+  $effect(() => {
+    line.log;
+    if (view === "app") untrack(refreshUnread);
+  });
+
   // A new version loads by itself, once there's no call to cut off.
   $effect(() => {
     if (updateReady && !call.active && !ringing) updateSW(true);
@@ -146,6 +158,7 @@
     }
     view = "app";
     watchLine();
+    document.addEventListener("visibilitychange", () => view === "app" && document.visibilityState === "visible" && refreshUnread());
     const wanted = location.hash.slice(1);
     select(tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id);
   });
@@ -212,7 +225,7 @@
   <!-- A big screen has room for everything at once. -->
   <main class="columns">
     <section class="col" aria-labelledby="col-recents">
-      <h2 id="col-recents" class="col-title">Recents</h2>
+      <h2 id="col-recents" class="col-title">Recents{#if counts.recents}<span class="count">{badge(counts.recents)}<span class="sr-only"> missed</span></span>{/if}</h2>
       <Recents onCallBack={callBack} onSignedOut={signedOut} />
     </section>
     <section class="col fill" aria-labelledby="col-call">
@@ -224,7 +237,7 @@
       {/if}
     </section>
     <section class="col" aria-labelledby="col-messages">
-      <h2 id="col-messages" class="col-title">Messages</h2>
+      <h2 id="col-messages" class="col-title">Messages{#if counts.messages}<span class="count">{badge(counts.messages)}<span class="sr-only"> not played</span></span>{/if}</h2>
       <Messages onSignedOut={signedOut} />
     </section>
   </main>
@@ -279,14 +292,17 @@
       <nav class="tabs">
         {#each tabs as t (t.id)}
           <button class="tab" aria-current={tab === t.id ? "page" : undefined} onclick={() => select(t.id)}>
-            {#if t.id === "messages"}
-              <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke"><circle cx="6.5" cy="12" r="3.5"/><circle cx="17.5" cy="12" r="3.5"/><path d="M6.5 15.5h11"/></svg>
-            {:else if t.id === "recents"}
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.4l4.2 2.5 1-1.7-3.2-1.9V7z"/></svg>
-            {:else}
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
-            {/if}
-            <span>{t.label}</span>
+            <span class="icon">
+              {#if t.id === "messages"}
+                <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke"><circle cx="6.5" cy="12" r="3.5"/><circle cx="17.5" cy="12" r="3.5"/><path d="M6.5 15.5h11"/></svg>
+              {:else if t.id === "recents"}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.4l4.2 2.5 1-1.7-3.2-1.9V7z"/></svg>
+              {:else}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+              {/if}
+              {#if counts[t.id]}<span class="badge" aria-hidden="true">{badge(counts[t.id])}</span>{/if}
+            </span>
+            <span>{t.label}{#if counts[t.id]}<span class="sr-only">, {counts[t.id]} {countLabel[t.id]}</span>{/if}</span>
           </button>
         {/each}
       </nav>

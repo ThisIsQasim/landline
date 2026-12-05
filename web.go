@@ -105,7 +105,10 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /api/messages", ws.auth(ws.listMessages))
 	mux.HandleFunc("GET /api/messages/{id}", ws.auth(ws.getMessage))
 	mux.HandleFunc("DELETE /api/messages/{id}", ws.auth(ws.sameOrigin(ws.deleteMessage)))
+	mux.HandleFunc("POST /api/messages/{id}/heard", ws.auth(ws.sameOrigin(ws.heardMessage)))
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
+	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
+	mux.HandleFunc("GET /api/unread", ws.auth(ws.unread))
 	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
 	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
 	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
@@ -253,10 +256,15 @@ type messageInfo struct {
 	Time    string  `json:"time"`
 	Caller  string  `json:"caller"`
 	Seconds float64 `json:"seconds"`
+	Heard   bool    `json:"heard"` // the person has played it
 }
 
 func (ws *webServer) listMessages(w http.ResponseWriter, r *http.Request, s *session) {
 	list := []messageInfo{}
+	heard := map[string]bool{}
+	if d, err := callDB(); err == nil {
+		heard = heardBy(d, s.Sub)
+	}
 	for _, f := range listMessages() {
 		name := filepath.Base(f)
 		m := messageName.FindStringSubmatch(name)
@@ -269,7 +277,7 @@ func (ws *webServer) listMessages(w http.ResponseWriter, r *http.Request, s *ses
 			continue
 		}
 		list = append(list, messageInfo{ID: name, Time: t.Format(time.RFC3339), Caller: m[2],
-			Seconds: float64(max(info.Size()-58, 0)) / 8000})
+			Seconds: float64(max(info.Size()-58, 0)) / 8000, Heard: heard[name]})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID > list[j].ID }) // newest first
 	writeJSON(w, list)
@@ -348,11 +356,29 @@ func pcmWAV(alaw []byte) []byte {
 
 // ---- calls ---------------------------------------------------------------
 
-// callLog lists recent calls, newest first.
+// callPage is how many calls a page of the call log holds.
+const callPage = 50
+
+// callLog serves the call log a page at a time, newest first: the latest
+// page, ?before=ID for the page older than a call, or ?after=ID for the calls
+// since one.
 func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session) {
-	list := readCallLog(500)
+	q := r.URL.Query()
+	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	limit := callPage
+	if after > 0 {
+		limit = 500
+	}
+	list := readCallLog(limit, before, after)
 	if list == nil {
 		list = []callRecord{}
+	}
+	if d, err := callDB(); err == nil {
+		seen := seenCalls(d, s.Sub)
+		for i := range list {
+			list[i].New = list[i].ID > seen && list[i].Direction == "in" && list[i].Result == "missed"
+		}
 	}
 	writeJSON(w, list)
 }
