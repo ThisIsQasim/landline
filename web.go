@@ -644,6 +644,11 @@ func (ws *webServer) hangup(call *Call) {
 
 // ---- the line -------------------------------------------------------------
 
+// serverStarted tells pages which run of the server they're connected to.
+// Every deploy and every change to the settings restarts the server, so a
+// page that sees it change reloads, into a new version if there is one.
+var serverStarted = time.Now().UTC().Format(time.RFC3339Nano)
+
 // linePing is how often the line stream pings an open page. The page treats
 // three missed pings as a lost connection.
 const linePing = 15 * time.Second
@@ -711,7 +716,7 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	w.WriteHeader(http.StatusOK)
 	// retry: a dropped stream is tried again after a second, not the browser's
 	// default of several.
-	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: id\ndata: %s\n\n", id); err != nil {
+	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: id\ndata: %s\n\nevent: started\ndata: %s\n\n", id, serverStarted); err != nil {
 		return
 	}
 	flusher.Flush()

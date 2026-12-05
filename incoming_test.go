@@ -248,6 +248,9 @@ func TestLineHeartbeat(t *testing.T) {
 		t.Fatalf("second line %q, want the stream ID", sc.Text())
 	}
 	id, _ := strings.CutPrefix(sc.Text(), "data: ")
+	if !sc.Scan() || sc.Text() != "" || !sc.Scan() || sc.Text() != "event: started" || !sc.Scan() || sc.Text() != "data: "+serverStarted || serverStarted == "" {
+		t.Fatalf("got %q, want when the server started, %q", sc.Text(), serverStarted)
+	}
 	closed := make(chan struct{})
 	go func() {
 		for sc.Scan() {

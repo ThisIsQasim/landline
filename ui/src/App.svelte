@@ -162,6 +162,32 @@
     if (updateReady && !call.active && !ringing) updateSW(true);
   });
 
+  // A deploy or a change to the server's settings restarts it, and the line
+  // stream reconnects to the new run. The page then reloads, once there's no
+  // call to cut off: into a new version if there is one. (Browsers look for
+  // a new version only when a page loads, and a Home Screen app is mostly
+  // resumed rather than loaded.)
+  let swReg = null;
+  let seenStart = "";
+  let restarted = $state(false);
+  $effect(() => {
+    const s = line.started;
+    if (!s || s === seenStart) return;
+    if (seenStart) restarted = true;
+    seenStart = s;
+  });
+  $effect(() => {
+    if (restarted && !call.active && !ringing) untrack(reloadForServer);
+  });
+
+  async function reloadForServer() {
+    restarted = false;
+    await swReg?.update().catch(() => {});
+    // A new version on its way reloads the page itself once it's ready.
+    if (swReg?.installing || swReg?.waiting) return;
+    location.reload();
+  }
+
   function answer() {
     stopRingtone();
     select("dialer");
@@ -175,7 +201,10 @@
   }
 
   onMount(async () => {
-    updateSW = registerSW({ onNeedRefresh: () => (updateReady = true) });
+    updateSW = registerSW({
+      onNeedRefresh: () => (updateReady = true),
+      onRegisteredSW: (_url, reg) => (swReg = reg),
+    });
     const mq = matchMedia("(min-width: 1100px)");
     wide = mq.matches;
     mq.addEventListener("change", (e) => (wide = e.matches));

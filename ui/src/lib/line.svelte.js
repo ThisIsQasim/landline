@@ -6,7 +6,9 @@
 //   log: the newest call log entry's ID, changing as calls end
 //   link: this page's stream from the server: connecting (not heard from
 //     it yet), up, or down (lost, reconnecting)
-export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, log: 0, link: "connecting" });
+//   started: when the server started, which changes with every deploy and
+//     every change to its settings
+export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, log: 0, link: "connecting", started: "" });
 
 // The server pings every 15 seconds; three missed pings mean the stream is
 // dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
@@ -107,6 +109,7 @@ export function watchLine() {
     line.log = s.log || 0;
   };
   source.addEventListener("ping", heard);
+  source.addEventListener("started", (e) => (line.started = e.data));
   source.addEventListener("id", (e) => {
     heard();
     beat(e.data);
