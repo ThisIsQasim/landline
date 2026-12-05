@@ -87,6 +87,9 @@ async function begin(number, command, opening) {
   try {
     stream = await getMic();
     listDevices(); // allowed now, the devices have names
+    // Until the microphone is allowed, an iPhone app just opened doesn't let
+    // the page reach the receiver, and the sound went to the default.
+    if (relay && relay.sinkId !== devices.speaker) await toSpeaker(relay);
     ctx = new AudioContext();
     if (relay) {
       out = ctx.createMediaStreamDestination();
@@ -310,6 +313,7 @@ function cleanup() {
   source = captureNode = null;
   if (relay) relay.srcObject = null;
   relay = out = null;
+  devices.playing = null;
   if (ctx) ctx.close();
   ctx = null;
   if (wakeLock) wakeLock.release().catch(() => {});

@@ -27,7 +27,9 @@
   // it upright brings the call back.
   let landscape = $state(false);
   let woken = $state(false);
-  const earpiece = $derived(/receiver|earpiece/i.test(devices.speakers.find((d) => d.id === devices.speaker)?.label || ""));
+  // On a call, the speaker its sound goes to, which may not be the one chosen.
+  const speaker = $derived(call.active && devices.playing !== null ? devices.playing : devices.speaker);
+  const earpiece = $derived(/receiver|earpiece/i.test(devices.speakers.find((d) => d.id === speaker)?.label || ""));
   const atEar = $derived(call.active && earpiece && landscape && !woken);
   $effect(() => {
     if (!landscape || !call.active) woken = false;
@@ -367,7 +369,7 @@
               {#if canPickSpeaker && devices.speakers.length}
                 <label>
                   <span>Speaker</span>
-                  <select value={devices.speaker} onchange={(e) => useSpeaker(e.currentTarget.value)}>
+                  <select value={speaker} onchange={(e) => useSpeaker(e.currentTarget.value)}>
                     <option value="">Default</option>
                     {#each devices.speakers as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
                   </select>

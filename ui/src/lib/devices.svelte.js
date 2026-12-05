@@ -6,6 +6,7 @@ export const devices = $state({
   mic: localStorage.getItem("mic") || "",
   speaker: localStorage.getItem("speaker") || "",
   named: false,  // the browser gives the devices' names: only once the microphone is allowed
+  playing: null, // on a call, the speaker its sound actually goes to
 });
 
 // Browsers that can send sound to a chosen speaker. iPhones can't: there
@@ -58,7 +59,8 @@ export async function getMic() {
   return navigator.mediaDevices.getUserMedia({ audio });
 }
 
-// toSpeaker sends an audio element's or context's sound to the chosen speaker.
+// toSpeaker sends an audio element's or context's sound to the chosen speaker,
+// or the default one if that can't be had, and notes which it went to.
 export async function toSpeaker(out) {
   if (!out?.setSinkId) return;
   try {
@@ -66,4 +68,5 @@ export async function toSpeaker(out) {
   } catch {
     await out.setSinkId("").catch(() => {});
   }
+  devices.playing = out.sinkId ?? "";
 }
