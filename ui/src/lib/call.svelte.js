@@ -4,7 +4,7 @@ import { dialable, duration } from "./format.js";
 // call carries on when you switch tabs.
 export const call = $state({
   number: "",            // the dialer's number field
-  status: "Enter a number",
+  status: "",
   live: false,           // status shows a running call
   active: false,         // a call is being set up or is in progress
   connected: false,

@@ -133,11 +133,7 @@
   {/if}
 </header>
 
-{#if ringing}
-  <IncomingCall onAnswer={answer} />
-{/if}
-
-<main class:has-tabs={view === "app"} class:fill={view === "app" && tab === "dialer"}>
+<main class:has-tabs={view === "app"} class:fill={view === "app" && (tab === "dialer" || ringing)}>
   {#if view === "signin"}
     <section class="center">
       <div class="card narrow">
@@ -147,7 +143,9 @@
       </div>
     </section>
   {:else if view === "app"}
-    {#if tab === "messages"}
+    {#if ringing}
+      <IncomingCall onAnswer={answer} />
+    {:else if tab === "messages"}
       <Messages onSignedOut={signedOut} />
     {:else if tab === "recents"}
       <Recents onCallBack={callBack} onSignedOut={signedOut} />

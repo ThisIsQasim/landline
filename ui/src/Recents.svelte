@@ -2,7 +2,7 @@
   import Handset from "./Handset.svelte";
   import { onMount } from "svelte";
   import { getJSON, SignedOut } from "./lib/api.js";
-  import { callerName, dialable, duration, formatWhen } from "./lib/format.js";
+  import { callerName, dialable, duration, formatWhen, shortWhen } from "./lib/format.js";
 
   let { onCallBack, onSignedOut } = $props();
 
@@ -21,7 +21,7 @@
 
   function summary(c) {
     const key = c.result === "answered" && c.direction === "in" ? "answered in" : c.result;
-    const parts = [formatWhen(new Date(c.time)), results[key] || c.result];
+    const parts = [results[key] || c.result];
     if (c.seconds > 0) parts.push(duration(c.seconds));
     if (c.detail) parts.push(c.detail);
     if (c.user) parts.push(c.user);
@@ -62,9 +62,10 @@
           {/if}
         </div>
         <div class="caller">{callerName(c.number)}</div>
+        <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{shortWhen(new Date(c.time))}</time>
         <div class="when">{summary(c)}</div>
         {#if dialable.test(c.number)}
-          <button class="callback" aria-label={"Call " + c.number} onclick={() => onCallBack(c.number)}>
+          <button class="callback" aria-label={"Call " + callerName(c.number)} onclick={() => onCallBack(c.number)}>
             <Handset />
           </button>
         {/if}

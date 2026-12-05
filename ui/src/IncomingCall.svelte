@@ -16,13 +16,13 @@
   }
 </script>
 
-<div class="incoming" role="alertdialog" aria-labelledby="incoming-number" aria-describedby="incoming-label">
+<section class="incoming" aria-labelledby="incoming-number">
   <div class="incall-head">
     <div class="avatar pulse">
       <Handset />
     </div>
     <div class="incall-number" id="incoming-number">{callerName(line.number)}</div>
-    <div class="status" id="incoming-label">Incoming call</div>
+    <div class="status" role="alert">Incoming call</div>
   </div>
   <div class="incoming-actions">
     <div class="action">
@@ -39,4 +39,4 @@
     </div>
   </div>
   <p class="hint">Declined calls go to voicemail.</p>
-</div>
+</section>

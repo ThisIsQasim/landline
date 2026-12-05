@@ -1,7 +1,7 @@
 <script>
   import Handset from "./Handset.svelte";
   import { call, startCall, hangup, sendKey, toggleMute } from "./lib/call.svelte.js";
-  import { callerName } from "./lib/format.js";
+  import { callerName, formatNumber } from "./lib/format.js";
 
   const keys = [
     ["1", ""], ["2", "ABC"], ["3", "DEF"],
@@ -39,6 +39,19 @@
 
   function up() {
     clearTimeout(holdTimer);
+  }
+
+  // The field shows the number grouped; typing in it keeps only what can be
+  // dialled, with the cursor after the same digit as before.
+  function typed(e) {
+    const el = e.target;
+    const before = el.value.slice(0, el.selectionStart).replace(/[^\d+*#]/g, "").length;
+    call.number = el.value.replace(/[^\d+*#]/g, "");
+    const shown = formatNumber(call.number);
+    el.value = shown;
+    let at = 0;
+    for (let n = 0; at < shown.length && n < before; at++) if (shown[at] !== " ") n++;
+    el.setSelectionRange(at, at);
   }
 
   function backspace() {
@@ -136,13 +149,14 @@
         type="tel"
         inputmode="tel"
         autocomplete="tel"
-        placeholder="Number"
         aria-label="Number"
-        bind:value={call.number}
+        value={formatNumber(call.number)}
+        oninput={typed}
         onkeydown={(e) => e.key === "Enter" && startCall()}
       />
       <button
         class="icon"
+        class:hidden={!call.number}
         aria-label="Delete last digit"
         disabled={!call.number}
         onpointerdown={startDeleting}
@@ -161,6 +175,5 @@
         <Handset />
       </button>
     </div>
-    <p class="hint">Headphones avoid echo on calls.</p>
   </div>
 {/if}
