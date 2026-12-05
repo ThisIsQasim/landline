@@ -45,6 +45,25 @@
   }
 </script>
 
+  // Holding the delete button keeps deleting, faster after a moment.
+  let repeat = null;
+
+  function startDeleting(e) {
+    if (e.button !== 0) return;
+    backspace();
+    let wait = 450;
+    const next = () => {
+      backspace();
+      wait = Math.max(50, wait * 0.8);
+      if (call.number) repeat = setTimeout(next, wait);
+    };
+    repeat = setTimeout(next, wait);
+  }
+
+  function stopDeleting() {
+    clearTimeout(repeat);
+  }
+
 {#snippet keypad(disabled)}
   <div class="keypad">
     {#each keys as [d, letters] (d)}
@@ -121,7 +140,17 @@
         bind:value={call.number}
         onkeydown={(e) => e.key === "Enter" && startCall()}
       />
-      <button class="icon" aria-label="Delete last digit" disabled={!call.number} onclick={backspace}>
+      <button
+        class="icon"
+        aria-label="Delete last digit"
+        disabled={!call.number}
+        onpointerdown={startDeleting}
+        onpointerup={stopDeleting}
+        onpointerleave={stopDeleting}
+        onpointercancel={stopDeleting}
+        oncontextmenu={(e) => e.preventDefault()}
+        onclick={(e) => e.detail === 0 && backspace()}
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5H8.5L2 12l6.5 7H21a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1zm-3.3 9.3-1.4 1.4-2.3-2.3-2.3 2.3-1.4-1.4 2.3-2.3-2.3-2.3 1.4-1.4 2.3 2.3 2.3-2.3 1.4 1.4-2.3 2.3z"/></svg>
       </button>
     </div>

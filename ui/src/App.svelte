@@ -137,7 +137,7 @@
   <IncomingCall onAnswer={answer} />
 {/if}
 
-<main class:has-tabs={view === "app"}>
+<main class:has-tabs={view === "app"} class:fill={view === "app" && tab === "dialer"}>
   {#if view === "signin"}
     <section class="center">
       <div class="card narrow">
