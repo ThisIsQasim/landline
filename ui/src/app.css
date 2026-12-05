@@ -325,6 +325,22 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .message .delete:disabled { opacity: 0.4; cursor: default; }
 .message .delete svg { width: 20px; height: 20px; fill: currentColor; }
 .message .progress > div { height: 100%; width: 0; background: var(--accent); }
+.message { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.message .org { font-weight: 400; color: var(--muted); }
+.message.open .caller { white-space: normal; }
+.message.open .org { display: block; font-size: 0.9rem; }
+.message.open .org .sep { display: none; }
+/* An opened message: a bar to seek in it, and the number it came from. */
+.message .details { grid-column: 2 / 5; display: grid; gap: 4px; padding-top: 6px; }
+.message .seek { display: flex; align-items: center; gap: 10px; }
+.message .seek input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.message .seek .at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; min-width: 3ch; }
+.message .from { display: flex; align-items: center; gap: 10px; }
+.message .from .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+.message .from .number { font-variant-numeric: tabular-nums; }
+.message .from .copy { margin-left: 0; }
+.message .ring { color: var(--green); padding: 6px; }
+.message .ring svg { width: 20px; height: 20px; }
 
 .recent {
   display: grid;
@@ -339,7 +355,7 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .recent .caller { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent .time { color: var(--muted); font-size: 0.85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .recent .when { color: var(--muted); font-size: 0.85rem; grid-column: 2 / span 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent.missed .caller, .recent.missed .dir { color: var(--red); }
+.recent.missed .caller { color: var(--red); }
 .dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 .recent .dot { background: var(--red); }
 .more { display: flex; justify-content: center; align-items: baseline; gap: 8px; padding: 16px; color: var(--muted); font-size: 0.85rem; }
@@ -357,15 +373,21 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
 .recent .callback svg { width: 20px; height: 20px; fill: currentColor; }
 .list.recents { gap: 0; }
+.recents .day { padding: 18px 4px 6px; color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em; border-bottom: 1px solid var(--line); }
+.recents .day:first-child { padding-top: 4px; }
+.recent .times { font-weight: 400; }
+svg.business { width: 0.95em; height: 0.95em; margin-left: 6px; vertical-align: -0.1em; fill: var(--muted); }
+.recent.static { cursor: default; }
+/* The opened row sits on a panel of its own. */
+.recent.open { background: var(--key); border-radius: 12px; border-bottom-color: transparent; padding: 12px 10px; margin: 6px -6px; }
+.recent.open .callback { background: var(--bg); }
+.recent .details .earlier { grid-column: 1 / -1; color: var(--muted); font-size: 0.85rem; padding: 4px 0; }
 .recent { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .recent .org { font-weight: 400; color: var(--muted); }
 .recent.open .caller { white-space: normal; }
 .recent.open .org { display: block; font-size: 0.9rem; }
 .recent.open .org .sep { display: none; }
-/* An opened row gives the full date and time below instead. */
-.recent.open .time { display: none; }
-.recent.open .caller { grid-column: 2 / span 2; }
-.recent .caller .copy { display: inline-grid; vertical-align: middle; margin: -6px 0 -6px 2px; }
+.caller .copy { display: inline-grid; vertical-align: middle; margin: -6px 0 -6px 2px; }
 .recent.missed .org { color: var(--muted); }
 /* Labels, numbers and their copy icons in columns, so the numbers line up. */
 .recent .details { grid-column: 2 / span 3; display: grid; grid-template-columns: auto auto auto 1fr; align-items: center; column-gap: 10px; padding-top: 6px; }
@@ -379,8 +401,8 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .recent .details .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
 .recent .this { color: var(--muted); font-size: 0.8rem; }
 .recent .at { color: var(--muted); font-size: 0.85rem; padding: 4px 0; }
-.recent .copy { padding: 6px 4px; margin-left: -6px; }
-.recent .copy svg { width: 18px; height: 18px; }
+.copy { padding: 6px 4px; margin-left: -6px; }
+.icon.copy svg { width: 18px; height: 18px; }
 
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 .error { color: var(--red); }

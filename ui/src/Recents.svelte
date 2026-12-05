@@ -1,11 +1,13 @@
 <script>
   import Handset from "./Handset.svelte";
+  import Business from "./Business.svelte";
+  import CopyButton from "./CopyButton.svelte";
   import { onMount, untrack } from "svelte";
   import { getJSON, SignedOut } from "./lib/api.js";
   import { line } from "./lib/line.svelte.js";
   import { post, refreshUnread } from "./lib/unread.svelte.js";
   import { who, contactOf, numbersOf } from "./lib/contacts.svelte.js";
-  import { dialable, duration, formatNumber, formatWhen, shortWhen } from "./lib/format.js";
+  import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
 
   let { onCallBack, onSignedOut } = $props();
 
@@ -22,34 +24,66 @@
     "not answered": "Not answered",
   };
 
-  function summary(c) {
+  function parts(c) {
     const key = c.result === "answered" && c.direction === "in" ? "answered in" : c.result;
-    const parts = [results[key] || c.result];
-    if (c.seconds > 0) parts.push(duration(c.seconds));
-    if (c.detail) parts.push(c.detail);
-    if (c.user) parts.push(c.user);
-    return parts.join(" · ");
+    const p = [results[key] || c.result];
+    if (c.seconds > 0) p.push(duration(c.seconds));
+    if (c.detail) p.push(c.detail);
+    if (c.user) p.push(c.user);
+    return p;
   }
 
-  // The call opened to show its details, by id: one at a time.
+  const summary = (c) => parts(c).join(" · ");
+
+  // What an earlier call in a row had that the row's own call didn't: its
+  // length, say, or who made it.
+  function differs(e, c) {
+    const same = new Set(parts(c));
+    return parts(e).filter((p) => !same.has(p)).join(" · ");
+  }
+
+  // The row opened to show its details, by its group's id: one at a time.
   let open = $state(null);
-  let copied = $state(""); // the number just copied, shown with a tick
-  const canCopy = !!navigator.clipboard?.writeText;
 
-  function toggle(c) {
-    open = open === c.id ? null : c.id;
-    copied = "";
+  function toggle(g) {
+    open = open === g.id ? null : g.id;
   }
 
-  // The full date and time of a call, for its opened row.
-  const fullWhen = (d) =>
-    d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const timeOf = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-  async function copy(number) {
-    await navigator.clipboard?.writeText(number).catch(() => {});
-    copied = number;
-    setTimeout(() => copied === number && (copied = ""), 1500);
+  // A day's heading: Today, Yesterday, a weekday this week, else the date.
+  function dayLabel(d) {
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+    const days = Math.round((day(new Date()) - day(d)) / 86400000);
+    if (days === 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days < 7) return d.toLocaleDateString([], { weekday: "long" });
+    const thisYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "long", year: thisYear ? undefined : "numeric" });
   }
+
+  const missed = (c) => c.result === "missed";
+
+  // The calls by day, and within a day, calls one after another with the
+  // same number, direction and missedness make one row. A group's id is
+  // its oldest call's, which stays put as newer calls arrive.
+  const byDay = $derived.by(() => {
+    const out = [];
+    for (const c of list || []) {
+      const d = new Date(c.time);
+      let day = out[out.length - 1];
+      if (!day || day.key !== d.toDateString()) out.push((day = { key: d.toDateString(), label: dayLabel(d), groups: [] }));
+      const g = day.groups[day.groups.length - 1];
+      const first = g?.calls[0];
+      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c)) {
+        g.calls.push(c);
+        g.id = c.id;
+      } else {
+        day.groups.push({ id: c.id, calls: [c] });
+      }
+    }
+    return out;
+  });
 
   const page = 50; // as the server pages the log
 
@@ -127,15 +161,11 @@
   });
 </script>
 
-{#snippet copyButton(number)}
-  {#if canCopy}
-    <button class="icon copy" aria-label={"Copy " + formatNumber(number)} title="Copy" onclick={(e) => (e.stopPropagation(), copy(number))}>
-      {#if copied === number}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
-      {:else}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z"/></svg>
-      {/if}
-    </button>
+{#snippet arrow(c)}
+  {#if c.direction === "in"}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.3 3.3 7 15.6V9H5v10h10v-2H8.4L20.7 4.7z"/></svg>
+  {:else}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v2h8.6L4.3 18.3l1.4 1.4L19 6.4V15h2V3z"/></svg>
   {/if}
 {/snippet}
 
@@ -145,35 +175,34 @@
   <p class="empty">No calls yet.</p>
 {:else if list}
   <ul class="list recents">
-    {#each list as c (c.id)}
+    {#each byDay as day (day.key)}
+      <li class="day">{day.label}</li>
+      {#each day.groups as g (g.id)}
+      {@const c = g.calls[0]}
       {@const saved = contactOf(c.number)}
+      {@const opens = !!saved || dialable.test(c.number) || g.calls.length > 1}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li
         class="recent"
-        class:missed={c.result === "missed"}
-        class:new={c.new}
-        class:open={open === c.id}
-        aria-expanded={open === c.id}
-        onclick={() => toggle(c)}
-        onkeydown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(c))}
-        tabindex="0"
+        class:missed={missed(c)}
+        class:new={g.calls.some((x) => x.new)}
+        class:open={open === g.id}
+        class:static={!opens}
+        aria-expanded={opens ? open === g.id : undefined}
+        onclick={() => opens && toggle(g)}
+        onkeydown={(e) => opens && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(g))}
+        tabindex={opens ? 0 : undefined}
       >
-        <div class="dir" title={c.direction === "in" ? "Incoming" : "Outgoing"}>
-          {#if c.direction === "in"}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.3 3.3 7 15.6V9H5v10h10v-2H8.4L20.7 4.7z"/></svg>
-          {:else}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v2h8.6L4.3 18.3l1.4 1.4L19 6.4V15h2V3z"/></svg>
-          {/if}
-        </div>
-        <div class="caller">{#if c.new}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if open === c.id && !saved && dialable.test(c.number)}{@render copyButton(c.number)}{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
-        <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{shortWhen(new Date(c.time))}</time>
+        <div class="dir" title={c.direction === "in" ? "Incoming" : "Outgoing"}>{@render arrow(c)}</div>
+        <div class="caller">{#if g.calls.some((x) => x.new)}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if saved?.business}<Business />{/if}{#if g.calls.length > 1}<span class="times">{" (" + g.calls.length + ")"}</span>{/if}{#if open === g.id && !saved && dialable.test(c.number)}<CopyButton number={c.number} />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
+        <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{timeOf(new Date(c.time))}</time>
         <div class="when">{summary(c)}</div>
         {#if dialable.test(c.number)}
           <button class="callback" aria-label={"Call " + who(c.number)} onclick={(e) => (e.stopPropagation(), onCallBack(c.number))}>
             <Handset />
           </button>
         {/if}
-        {#if open === c.id}
+        {#if open === g.id}
           {@const numbers = saved ? numbersOf(saved) : []}
           <div class="details" class:unlabelled={!numbers.some((n) => n.label)}>
             {#each numbers as n (n.key)}
@@ -182,15 +211,20 @@
                 <button class="saved-number" aria-label={"Call " + (n.label ? n.label + " " : "") + formatNumber(n.number)} onclick={(e) => (e.stopPropagation(), onCallBack(n.number))}>
                   {formatNumber(n.number)}
                 </button>
-                {@render copyButton(n.number)}
-                {#if !canCopy}<span></span>{/if}
+                <CopyButton number={n.number} />
                 <span class="this">{numbers.length > 1 && n.key === saved?.key ? "this call" : ""}</span>
               </div>
             {/each}
-            <div class="at">{fullWhen(new Date(c.time))}</div>
+            {#if g.calls.length > 1}
+              <div class="earlier">
+                Also at
+                {#each g.calls.slice(1) as e, i (e.id)}{i ? ", " : " "}<time datetime={e.time} title={formatWhen(new Date(e.time))}>{timeOf(new Date(e.time))}</time>{#if differs(e, c)}{" (" + differs(e, c) + ")"}{/if}{/each}
+              </div>
+            {/if}
           </div>
         {/if}
       </li>
+      {/each}
     {/each}
   </ul>
   {#if more}

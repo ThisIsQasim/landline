@@ -402,7 +402,7 @@
     </section>
     <section class="col" aria-labelledby="col-messages">
       <h2 id="col-messages" class="col-title">Messages{#if counts.messages}<span class="count">{badge(counts.messages)}<span class="sr-only"> not played</span></span>{/if}</h2>
-      <Messages onSignedOut={signedOut} />
+      <Messages onCallBack={callBack} onSignedOut={signedOut} />
     </section>
   </main>
 {:else}
@@ -419,7 +419,7 @@
       {#if ringing}
         <IncomingCall onAnswer={answer} />
       {:else if tab === "messages"}
-        <Messages onSignedOut={signedOut} />
+        <Messages onCallBack={callBack} onSignedOut={signedOut} />
       {:else if tab === "recents"}
         <Recents onCallBack={callBack} onSignedOut={signedOut} />
       {:else if tab === "dialer"}

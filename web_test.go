@@ -244,6 +244,7 @@ func TestUIDemo(t *testing.T) {
 		secs   int
 	}{
 		{time.Now().Add(-20 * time.Minute), "+923000000123", 24},
+		{time.Now().Add(-40 * time.Minute), "+924200009920", 15},
 		{time.Now().Add(-3 * time.Hour), "anonymous", 9},
 		{time.Now().Add(-26 * time.Hour), "+924200003512", 61},
 		{time.Now().Add(-9 * 24 * time.Hour), "+923450006543", 4},
@@ -261,6 +262,10 @@ func TestUIDemo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A call from weeks ago, logged first.
+	if d, err := callDB(); err == nil {
+		insertCall(d, callRecord{Direction: "out", Number: "03210000567", Result: "answered", Seconds: 300, Time: time.Now().AddDate(0, 0, -20).Format(time.RFC3339)})
+	}
 	for i, c := range []callRecord{
 		{Direction: "in", Number: "+923450006543", Result: "message", Seconds: 12},
 		{Direction: "out", Number: "03000000123", Result: "answered", Seconds: 135, User: "Sam"},
@@ -271,6 +276,20 @@ func TestUIDemo(t *testing.T) {
 		{Direction: "in", Number: "+923000000123", Result: "message", Seconds: 32},
 	} {
 		c.Time = time.Now().Add(-time.Duration(7-i) * 5 * time.Hour).Format(time.RFC3339)
+		d, err := callDB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		insertCall(d, c)
+	}
+	// Calls one after another from one number, which Recents shows as one row.
+	for _, c := range []callRecord{
+		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 31, User: "Sam", Time: time.Now().Add(-40 * time.Minute).Format(time.RFC3339)},
+		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 30, User: "Sam", Time: time.Now().Add(-30 * time.Minute).Format(time.RFC3339)},
+		{Direction: "in", Number: "+924200009920", Result: "missed", Time: time.Now().Add(-20 * time.Minute).Format(time.RFC3339)},
+		{Direction: "in", Number: "+924200009920", Result: "missed", Time: time.Now().Add(-10 * time.Minute).Format(time.RFC3339)},
+		{Direction: "in", Number: "+924200009920", Result: "missed", Time: time.Now().Add(-5 * time.Minute).Format(time.RFC3339)},
+	} {
 		d, err := callDB()
 		if err != nil {
 			t.Fatal(err)

@@ -5,7 +5,7 @@ import { callerName } from "./format.js";
 export const contacts = $state({
   names: {}, // number key → name
   byKey: {}, // number key → the contact in list
-  list: [], // { name, number, key, label, org }, by name
+  list: [], // { name, number, key, label, org, business }, by name; org is "" for a business
   count: 0,
   shortcut: { connected: false, synced: 0 },
   loaded: false,
@@ -74,9 +74,10 @@ export async function loadContacts() {
     const k = numberKey(c.number);
     if (!k || k in names) continue;
     names[k] = c.name;
-    // A company's own card is named after it: the company once is enough.
-    const org = c.org && c.org.toLowerCase() !== c.name.toLowerCase() ? c.org : "";
-    byKey[k] = { name: c.name, number: dialNumber(c.number), key: k, label: c.label || "", org };
+    // A company's own card is named after it: a business, whose company
+    // shows once, as its name.
+    const business = !!c.org && c.org.toLowerCase() === c.name.toLowerCase();
+    byKey[k] = { name: c.name, number: dialNumber(c.number), key: k, label: c.label || "", org: business ? "" : c.org || "", business };
     list.push(byKey[k]);
   }
   list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));

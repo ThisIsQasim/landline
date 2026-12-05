@@ -1,5 +1,6 @@
 <script>
   import { onMount } from "svelte";
+  import Business from "./Business.svelte";
   import { contacts, rankContacts, recentKeys } from "./lib/contacts.svelte.js";
   import { formatNumber } from "./lib/format.js";
 
@@ -69,7 +70,7 @@
       {#each found.slice(0, shown) as c (c.key)}
         <li>
           <button class="contact" onclick={() => onPick(c.number)}>
-            <span class="contact-name">{c.name}{#if c.org}<span class="contact-org">{" · " + c.org}</span>{/if}</span>
+            <span class="contact-name">{c.name}{#if c.business}<Business />{/if}{#if c.org}<span class="contact-org">{" · " + c.org}</span>{/if}</span>
             <span class="contact-number">{#if c.label}<span class="contact-label">{c.label}</span>{/if}{formatNumber(c.number)}</span>
           </button>
         </li>

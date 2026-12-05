@@ -208,12 +208,11 @@ func parseVCards(r io.Reader, add func(contact)) error {
 			if who == "" {
 				who = n
 			}
+			// A company's own card is named after it, by the phone or here: its
+			// company is then the same as its name, which marks it as a business.
 			company := org
 			if who == "" {
-				who, company = org, ""
-			}
-			if strings.EqualFold(who, company) {
-				company = "" // a company's own card, named after it
+				who = org
 			}
 			if who == "" {
 				return

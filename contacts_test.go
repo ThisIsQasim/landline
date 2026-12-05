@@ -67,14 +67,14 @@ func TestParseVCards(t *testing.T) {
 	want := []contact{
 		{"Alex Doe", "+92 300 0000123", "mobile", ""},
 		{"Alex Doe", "(042) 55501111", "home", ""},
-		{"Gas Co, Springfield", "042 111 000 333", "work", ""}, // only a company: no company after it
+		{"Gas Co, Springfield", "042 111 000 333", "work", "Gas Co, Springfield"}, // only a company: named after it
 		{"Dr. Ben Doe", "0321 0000321", "", ""},
 		{"Álvaro Pérez", "+34 600 000 000", "mobile", ""},
 		{"Kim Roe", "0333 0000222", "mobile", "Acme Textiles"},
 		{"Kim Roe", "042 30000321", "work fax", "Acme Textiles"},
 		{"Kim Roe", "0300 0000456", "Spare", "Acme Textiles"},
 		{"Kim Roe", "0321 0000555", "iPhone", "Acme Textiles"},
-		{"Acme Power", "042 00009920", "main", ""}, // the company only once
+		{"Acme Power", "042 00009920", "main", "Acme Power"}, // the phone names it after the company
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
