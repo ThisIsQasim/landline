@@ -1,4 +1,5 @@
 <script>
+  import Handset from "./Handset.svelte";
   import { call, startCall, hangup, sendKey, toggleMute } from "./lib/call.svelte.js";
   import { callerName } from "./lib/format.js";
 
@@ -43,7 +44,6 @@
   function backspace() {
     call.number = call.number.slice(0, -1);
   }
-</script>
 
   // Holding the delete button keeps deleting, faster after a moment.
   let repeat = null;
@@ -63,6 +63,7 @@
   function stopDeleting() {
     clearTimeout(repeat);
   }
+</script>
 
 {#snippet keypad(disabled)}
   <div class="keypad">
@@ -83,7 +84,7 @@
 
 {#snippet hangupButton()}
   <button class="round hangup" aria-label="Hang up" onclick={hangup}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .4-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85a1 1 0 0 1-1.41-.02L.29 13.07a1 1 0 0 1 0-1.41C3.34 8.77 7.46 7 12 7s8.66 1.77 11.71 4.66a1 1 0 0 1 0 1.41l-2.48 2.48a1 1 0 0 1-1.41.02 11.3 11.3 0 0 0-2.66-1.85 1 1 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+    <Handset down />
   </button>
 {/snippet}
 
@@ -91,7 +92,7 @@
   <div class="incall" class:connected={call.connected} class:keys={showKeys}>
     <div class="incall-head">
       <div class="avatar" class:pulse={!call.connected}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>
+        <Handset />
       </div>
       <div class="incall-number">{callerName(call.dialed)}</div>
       <div class="status" class:live={call.live} aria-live="polite">{call.status}</div>
@@ -157,7 +158,7 @@
     {@render keypad(false)}
     <div class="call-buttons">
       <button class="round call" aria-label="Call" onclick={startCall}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>
+        <Handset />
       </button>
     </div>
     <p class="hint">Headphones avoid echo on calls.</p>

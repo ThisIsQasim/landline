@@ -463,3 +463,6 @@ main.fill > .dialer { flex: 1; align-content: end; }
 @media (min-width: 720px) {
   main.fill > .dialer { align-content: center; }
 }
+
+/* Outline icons: after the rules that fill other icons. */
+svg.handset, .recent .callback svg.handset { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
