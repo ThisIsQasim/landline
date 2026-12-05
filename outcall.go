@@ -92,6 +92,12 @@ func (p *Phone) sendInvite(c *Call, authHeader string) {
 	fmt.Fprintf(&b, "CSeq: %d INVITE\r\n", c.inviteCSeq)
 	fmt.Fprintf(&b, "Contact: %s\r\n", p.contact)
 	fmt.Fprintf(&b, "P-Preferred-Identity: <sip:%s@%s>\r\n", p.user, domain)
+	// Without an explicit Privacy header, IMS cores fall back to the
+	// account's provisioned default privacy setting rather than trusting
+	// P-Preferred-Identity -- which is how a call can complete fine while
+	// still showing up as "Anonymous" <sip:anonymous@anonymous.invalid> on
+	// the far end, even on an account with CLI enabled.
+	fmt.Fprintf(&b, "Privacy: none\r\n")
 	fmt.Fprintf(&b, "Allow: INVITE, ACK, CANCEL, BYE, PRACK, OPTIONS, NOTIFY, MESSAGE, INFO, UPDATE\r\n")
 	fmt.Fprintf(&b, "Supported: 100rel\r\n")
 	// IMS networks only send early media (ringback, caller tunes) to phones that
