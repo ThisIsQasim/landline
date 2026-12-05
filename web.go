@@ -709,7 +709,9 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	if _, err := fmt.Fprintf(w, "event: id\ndata: %s\n\n", id); err != nil {
+	// retry: a dropped stream is tried again after a second, not the browser's
+	// default of several.
+	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: id\ndata: %s\n\n", id); err != nil {
 		return
 	}
 	flusher.Flush()

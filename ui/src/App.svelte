@@ -2,7 +2,8 @@
   import { onMount, untrack } from "svelte";
   import { registerSW } from "virtual:pwa-register";
   import { getJSON, SignedOut } from "./lib/api.js";
-  import { call, answerCall, preferMedia } from "./lib/call.svelte.js";
+  import { call, answerCall, preferMedia, useMic, useSpeaker } from "./lib/call.svelte.js";
+  import { devices, canPickSpeaker, listDevices, nameDevices } from "./lib/devices.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
   import { callerName, since } from "./lib/format.js";
   import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
@@ -196,7 +197,10 @@
         aria-haspopup="dialog"
         aria-expanded={menuOpen}
         title={view === "app" ? `${healthLabel[health]}: ${healthDetail}` : undefined}
-        onclick={() => (menuOpen = !menuOpen)}
+        onclick={() => {
+          menuOpen = !menuOpen;
+          if (menuOpen) listDevices();
+        }}
       >
         {#if view === "app"}
           <span class="light {health}" aria-hidden="true"></span>
@@ -250,6 +254,27 @@
               </div>
               <small>{mediaNote[call.prefer]}</small>
             </fieldset>
+            <div class="audio">
+              <label>
+                <span>Microphone</span>
+                <select value={devices.mic} onchange={(e) => useMic(e.currentTarget.value)}>
+                  <option value="">Default</option>
+                  {#each devices.mics as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
+                </select>
+              </label>
+              {#if canPickSpeaker && devices.speakers.length}
+                <label>
+                  <span>Speaker</span>
+                  <select value={devices.speaker} onchange={(e) => useSpeaker(e.currentTarget.value)}>
+                    <option value="">Default</option>
+                    {#each devices.speakers as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#if !devices.named}
+                <small>Allow the microphone to choose from your devices. <button class="link" onclick={nameDevices}>Allow</button></small>
+              {/if}
+            </div>
           {/if}
           <button class="signout" onclick={signOut}>Sign out</button>
         </div>

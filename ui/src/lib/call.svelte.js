@@ -1,4 +1,5 @@
 import { dialable, duration } from "./format.js";
+import { getMic, toSpeaker, listDevices, remember, devices } from "./devices.svelte.js";
 
 // The single call this page can have. It lives outside the components so a
 // call carries on when you switch tabs.
@@ -32,6 +33,16 @@ let earlyMedia = false;
 let pc = null;
 let remote = null;
 let stats = null;
+let source = null; // the microphone, into the capture node
+let captureNode = null;
+// Where the call's sound goes. Safari and Firefox can't send a page's own
+// audio to a chosen speaker, and Safari ignores the choice for WebRTC audio,
+// so with a speaker chosen there all of it is mixed into one audio player
+// that can be sent there: the relay.
+const ctxSink = typeof AudioContext !== "undefined" && "setSinkId" in AudioContext.prototype;
+let relay = null; // the player
+let out = null; // the node the sound goes to: the relay's, or the speakers
+let rtcSource = null; // WebRTC audio, into the relay
 
 function setStatus(text, live = false) {
   call.status = text;
@@ -65,17 +76,33 @@ async function begin(number, command, opening) {
   earlyMedia = false;
   ended = false;
   setStatus("Getting the microphone…");
+  // Set up while the tap that started the call still counts: Safari wants
+  // the speaker chosen during one.
+  if (!ctxSink && devices.speaker && "setSinkId" in HTMLMediaElement.prototype) {
+    relay = new Audio();
+    relay.autoplay = true;
+    toSpeaker(relay);
+  }
   let capture, playback;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    stream = await getMic();
+    listDevices(); // allowed now, the devices have names
     ctx = new AudioContext();
+    if (relay) {
+      out = ctx.createMediaStreamDestination();
+      relay.srcObject = out.stream;
+      relay.play().catch(() => {});
+    } else {
+      out = ctx.destination;
+      await toSpeaker(ctx);
+    }
     await ctx.audioWorklet.addModule("/audio-worklet.js");
     capture = new AudioWorkletNode(ctx, "capture");
     playback = new AudioWorkletNode(ctx, "playback", { outputChannelCount: [1] });
-    ctx.createMediaStreamSource(stream).connect(capture);
-    playback.connect(ctx.destination);
+    source = ctx.createMediaStreamSource(stream);
+    source.connect(capture);
+    captureNode = capture;
+    playback.connect(out);
   } catch (e) {
     cleanup();
     setStatus(e && e.name === "NotAllowedError" ? "Microphone access was blocked" : "Couldn't start audio");
@@ -153,13 +180,22 @@ async function offerRTC() {
     // G.711 A-law, the line's own codec: the server passes it through.
     const pcma = RTCRtpReceiver.getCapabilities?.("audio")?.codecs.filter((c) => c.mimeType.toLowerCase() === "audio/pcma");
     if (pcma?.length && t.setCodecPreferences) t.setCodecPreferences(pcma);
-    // Made now, while the tap that started the call still allows playing.
-    remote = new Audio();
-    remote.autoplay = true;
-    pc.ontrack = (e) => {
-      remote.srcObject = e.streams[0] || new MediaStream([e.track]);
-      remote.play().catch(() => {});
-    };
+    if (relay) {
+      pc.ontrack = (e) => {
+        rtcSource?.disconnect();
+        rtcSource = ctx.createMediaStreamSource(e.streams[0] || new MediaStream([e.track]));
+        rtcSource.connect(out);
+      };
+    } else {
+      // Made now, while the tap that started the call still allows playing.
+      remote = new Audio();
+      remote.autoplay = true;
+      toSpeaker(remote);
+      pc.ontrack = (e) => {
+        remote.srcObject = e.streams[0] || new MediaStream([e.track]);
+        remote.play().catch(() => {});
+      };
+    }
     await pc.setLocalDescription();
     await gathered(pc, 1500);
     return pc.localDescription.sdp;
@@ -207,6 +243,8 @@ function watchStats() {
 function closeRTC() {
   clearInterval(stats);
   stats = null;
+  rtcSource?.disconnect();
+  rtcSource = null;
   if (pc) pc.close();
   pc = null;
   if (remote) remote.srcObject = null;
@@ -269,6 +307,9 @@ function cleanup() {
   }
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
+  source = captureNode = null;
+  if (relay) relay.srcObject = null;
+  relay = out = null;
   if (ctx) ctx.close();
   ctx = null;
   if (wakeLock) wakeLock.release().catch(() => {});
@@ -302,7 +343,7 @@ function startRingback() {
   osc.frequency.value = 400;
   const gain = ctx.createGain();
   gain.gain.value = 0;
-  osc.connect(gain).connect(ctx.destination);
+  osc.connect(gain).connect(out || ctx.destination);
   const t0 = ctx.currentTime + 0.05;
   for (let i = 0; i < 60; i++) { // three minutes
     const t = t0 + i * 3;
@@ -333,4 +374,37 @@ export function preferMedia(p) {
   call.prefer = p;
   if (p === "auto") localStorage.removeItem("media");
   else localStorage.setItem("media", p);
+}
+
+// useMic picks the microphone, switching to it on a call.
+export async function useMic(id) {
+  remember("mic", id);
+  if (!stream || !ctx || !captureNode) return;
+  let next;
+  try {
+    next = await getMic();
+  } catch {
+    return; // keep the one in use
+  }
+  if (!ctx || !captureNode) {
+    next.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  const track = next.getAudioTracks()[0];
+  track.enabled = !call.muted;
+  source?.disconnect();
+  source = ctx.createMediaStreamSource(next);
+  source.connect(captureNode);
+  const sender = pc?.getSenders().find((s) => !s.track || s.track.kind === "audio");
+  await sender?.replaceTrack(track).catch((e) => console.warn("switching microphone:", e));
+  stream.getTracks().forEach((t) => t.stop());
+  stream = next;
+}
+
+// useSpeaker picks the speaker, switching to it on a call.
+export function useSpeaker(id) {
+  remember("speaker", id);
+  toSpeaker(ctx);
+  toSpeaker(relay);
+  toSpeaker(remote);
 }

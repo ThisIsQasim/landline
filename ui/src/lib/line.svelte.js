@@ -11,12 +11,18 @@ export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "
 // The server pings every 15 seconds; three missed pings mean the stream is
 // dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
 const stale = 45000;
+// A stream not heard from for longer than a ping and a bit may be dead.
+const quiet = 17000;
 
 let source = null;
 let retry = null;
 let watchdog = null;
 let heart = null;
 let beating = null; // the stream ID the heartbeats are for
+let watching = false;
+let lastHeard = 0;
+let openedAt = 0;
+let delay = 500; // before the next try after losing the stream: doubles up to 10s
 
 // beat starts the heartbeats for a line stream, or stops them with null.
 function beat(id) {
@@ -40,6 +46,8 @@ function beat(id) {
 
 function heard() {
   line.link = "up";
+  lastHeard = Date.now();
+  delay = 500;
   clearTimeout(watchdog);
   watchdog = setTimeout(reconnect, stale);
 }
@@ -55,12 +63,37 @@ function reconnect() {
   source?.close();
   source = null;
   clearTimeout(retry);
-  retry = setTimeout(watchLine, 5000);
+  retry = setTimeout(watchLine, delay);
+  delay = Math.min(delay * 2, 10000);
+}
+
+// fresh opens a new stream now, in place of one that may have died while
+// the page was asleep or in the background: a phone freezes an app it
+// isn't showing, and its stream quietly dies. It runs whenever the app comes
+// back: shown again, focused, resumed, or back online.
+function fresh() {
+  if (!watching || document.visibilityState !== "visible") return;
+  if (source && Date.now() - Math.max(lastHeard, openedAt) < quiet) return;
+  beat(null);
+  source?.close();
+  source = null;
+  clearTimeout(watchdog);
+  line.link = "connecting";
+  delay = 500;
+  watchLine();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", fresh);
+  document.addEventListener("resume", fresh);
+  for (const e of ["pageshow", "focus", "online"]) addEventListener(e, fresh);
 }
 
 export function watchLine() {
+  watching = true;
   if (source) return;
   clearTimeout(retry);
+  openedAt = Date.now();
   source = new EventSource("/api/line");
   source.onmessage = (e) => {
     heard();
@@ -88,6 +121,7 @@ export function watchLine() {
 }
 
 export function stopWatching() {
+  watching = false;
   clearTimeout(retry);
   clearTimeout(watchdog);
   beat(null);

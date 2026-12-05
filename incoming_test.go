@@ -241,8 +241,11 @@ func TestLineHeartbeat(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	sc := bufio.NewScanner(resp.Body)
+	if !sc.Scan() || sc.Text() != "retry: 1000" {
+		t.Fatalf("first line %q, want the retry time", sc.Text())
+	}
 	if !sc.Scan() || sc.Text() != "event: id" || !sc.Scan() {
-		t.Fatalf("first line %q, want the stream ID", sc.Text())
+		t.Fatalf("second line %q, want the stream ID", sc.Text())
 	}
 	id, _ := strings.CutPrefix(sc.Text(), "data: ")
 	closed := make(chan struct{})
