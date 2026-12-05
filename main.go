@@ -431,6 +431,11 @@ func (p *Phone) onInvite(m *Msg, addr *net.UDPAddr, c *Call) {
 		return
 	}
 
+	// The network decides which headers say who's calling; log them all so
+	// a withheld or oddly placed number shows up.
+	for _, h := range m.Headers {
+		log.Printf("  %s: %s", h.name, h.value)
+	}
 	caller := bracketURI(m.Get("from"))
 	bestCaller := caller
 	if pai := m.Get("p-asserted-identity"); pai != "" {
