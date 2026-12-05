@@ -43,6 +43,7 @@ const ctxSink = typeof AudioContext !== "undefined" && "setSinkId" in AudioConte
 let relay = null; // the player
 let out = null; // the node the sound goes to: the relay's, or the speakers
 let rtcSource = null; // WebRTC audio, into the relay
+let playbackNode = null; // the network's audio over the WebSocket
 
 function setStatus(text, live = false) {
   call.status = text;
@@ -105,6 +106,7 @@ async function begin(number, command, opening) {
     source = ctx.createMediaStreamSource(stream);
     source.connect(capture);
     captureNode = capture;
+    playbackNode = playback;
     playback.connect(out);
   } catch (e) {
     cleanup();
@@ -183,22 +185,24 @@ async function offerRTC() {
     // G.711 A-law, the line's own codec: the server passes it through.
     const pcma = RTCRtpReceiver.getCapabilities?.("audio")?.codecs.filter((c) => c.mimeType.toLowerCase() === "audio/pcma");
     if (pcma?.length && t.setCodecPreferences) t.setCodecPreferences(pcma);
-    if (relay) {
-      pc.ontrack = (e) => {
-        rtcSource?.disconnect();
-        rtcSource = ctx.createMediaStreamSource(e.streams[0] || new MediaStream([e.track]));
-        rtcSource.connect(out);
-      };
-    } else {
+    if (!relay) {
       // Made now, while the tap that started the call still allows playing.
       remote = new Audio();
       remote.autoplay = true;
       toSpeaker(remote);
-      pc.ontrack = (e) => {
-        remote.srcObject = e.streams[0] || new MediaStream([e.track]);
-        remote.play().catch(() => {});
-      };
     }
+    // The relay may have come in since, when a speaker was picked.
+    pc.ontrack = (e) => {
+      const s = e.streams[0] || new MediaStream([e.track]);
+      if (relay) {
+        rtcSource?.disconnect();
+        rtcSource = ctx.createMediaStreamSource(s);
+        rtcSource.connect(out);
+      } else if (remote) {
+        remote.srcObject = s;
+        remote.play().catch(() => {});
+      }
+    };
     await pc.setLocalDescription();
     await gathered(pc, 1500);
     return pc.localDescription.sdp;
@@ -310,7 +314,7 @@ function cleanup() {
   }
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
-  source = captureNode = null;
+  source = captureNode = playbackNode = null;
   if (relay) relay.srcObject = null;
   relay = out = null;
   devices.playing = null;
@@ -405,9 +409,37 @@ export async function useMic(id) {
   stream = next;
 }
 
+// toRelay moves a call that started on the default speaker over to the relay,
+// so its sound can go to a speaker picked during it. Done in the tap that
+// picked it, which Safari wants for playing.
+function toRelay() {
+  if (relay || ctxSink || !ctx || !("setSinkId" in HTMLMediaElement.prototype)) return;
+  const dest = ctx.createMediaStreamDestination();
+  relay = new Audio();
+  relay.autoplay = true;
+  relay.srcObject = dest.stream;
+  for (const n of [playbackNode, ring?.gain]) {
+    if (!n) continue;
+    n.disconnect();
+    n.connect(dest);
+  }
+  out = dest;
+  if (remote?.srcObject) {
+    rtcSource = ctx.createMediaStreamSource(remote.srcObject);
+    rtcSource.connect(dest);
+  }
+  if (remote) {
+    remote.pause();
+    remote.srcObject = null;
+    remote = null;
+  }
+  relay.play().catch(() => {});
+}
+
 // useSpeaker picks the speaker, switching to it on a call.
 export function useSpeaker(id) {
   remember("speaker", id);
+  toRelay();
   toSpeaker(ctx);
   toSpeaker(relay);
   toSpeaker(remote);
