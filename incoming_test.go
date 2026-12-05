@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -152,8 +153,16 @@ func TestLineStream(t *testing.T) {
 	events := make(chan lineState)
 	go func() {
 		sc := bufio.NewScanner(resp.Body)
+		event := ""
 		for sc.Scan() {
-			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+			if e, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+				event = e
+				continue
+			}
+			if sc.Text() == "" {
+				event = ""
+			}
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok && event == "" {
 				var s lineState
 				_ = json.Unmarshal([]byte(data), &s)
 				events <- s
@@ -211,5 +220,78 @@ func TestRegistrationOnLine(t *testing.T) {
 	}
 	if got[1].SIP != "down" || got[1].Since < got[0].Since {
 		t.Fatalf("second %+v", got[1])
+	}
+}
+
+// A page that stops sending heartbeats stops counting as one that can
+// answer, and its stream is closed.
+func TestLineHeartbeat(t *testing.T) {
+	defer func(b, s time.Duration) { lineBeat, lineStale = b, s }(lineBeat, lineStale)
+	lineStale = 300 * time.Millisecond
+	f := newFakeOIDC(t, "Ann")
+	ui := httptest.NewServer(nil)
+	defer ui.Close()
+	p := &Phone{}
+	setupWeb(t, f, ui, p)
+	client := signIn(t, ui)
+
+	resp, err := client.Get(ui.URL + "/api/line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	if !sc.Scan() || sc.Text() != "event: id" || !sc.Scan() {
+		t.Fatalf("first line %q, want the stream ID", sc.Text())
+	}
+	id, _ := strings.CutPrefix(sc.Text(), "data: ")
+	closed := make(chan struct{})
+	go func() {
+		for sc.Scan() {
+		}
+		close(closed)
+	}()
+
+	alive := func(id, origin string) int {
+		req, _ := http.NewRequest(http.MethodPost, ui.URL+"/api/line/alive?id="+id, nil)
+		req.Header.Set("Origin", origin)
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if code := alive(id, "https://evil.example"); code != http.StatusForbidden {
+		t.Fatalf("heartbeat from another origin: %d", code)
+	}
+	if code := alive("nope", ui.URL); code != http.StatusNotFound {
+		t.Fatalf("heartbeat for an unknown stream: %d", code)
+	}
+	// Beating, it stays connected well past lineStale.
+	for i := 0; i < 8; i++ {
+		if code := alive(id, ui.URL); code != http.StatusNoContent {
+			t.Fatalf("heartbeat: %d", code)
+		}
+		time.Sleep(lineStale / 4)
+	}
+	if n := p.watchers.Load(); n != 1 {
+		t.Fatalf("watchers %d while beating, want 1", n)
+	}
+	// Silent, it's dropped.
+	select {
+	case <-closed:
+	case <-time.After(5 * lineStale):
+		t.Fatal("stream still open after the page went quiet")
+	}
+	deadline := time.Now().Add(time.Second)
+	for p.watchers.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := p.watchers.Load(); n != 0 {
+		t.Fatalf("watchers %d after the page went quiet, want 0", n)
+	}
+	if code := alive(id, ui.URL); code != http.StatusNotFound {
+		t.Fatalf("heartbeat for a closed stream: %d, want 404", code)
 	}
 }

@@ -14,6 +14,28 @@ const stale = 45000;
 let source = null;
 let retry = null;
 let watchdog = null;
+let heart = null;
+let beating = null; // the stream ID the heartbeats are for
+
+// beat starts the heartbeats for a line stream, or stops them with null.
+function beat(id) {
+  if (!heart && id) {
+    try {
+      heart = new Worker("/heartbeat.js");
+    } catch {
+      return; // the server then counts the page until its stream closes
+    }
+    // The server dropped our stream (it thought we were gone): start over.
+    heart.onmessage = (e) => {
+      if (e.data !== beating) return; // an old stream, already replaced
+      source?.close();
+      source = null;
+      watchLine();
+    };
+  }
+  beating = id;
+  heart?.postMessage(id);
+}
 
 function heard() {
   line.link = "up";
@@ -28,6 +50,7 @@ function lost() {
 
 function reconnect() {
   lost();
+  beat(null);
   source?.close();
   source = null;
   clearTimeout(retry);
@@ -49,6 +72,10 @@ export function watchLine() {
     line.since = s.since || 0;
   };
   source.addEventListener("ping", heard);
+  source.addEventListener("id", (e) => {
+    heard();
+    beat(e.data);
+  });
   source.onerror = () => {
     // The browser reconnects by itself after a dropped stream, but gives up
     // after an error response (a restart, a proxy error); start over then.
@@ -61,6 +88,7 @@ export function watchLine() {
 export function stopWatching() {
   clearTimeout(retry);
   clearTimeout(watchdog);
+  beat(null);
   source?.close();
   source = null;
   line.state = "idle";

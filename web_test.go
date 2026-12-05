@@ -228,12 +228,12 @@ func TestIDTokenChecks(t *testing.T) {
 }
 
 // TestUIDemo serves the UI for manual and browser checks, with sample
-// messages and a fake sign-in. It only runs with PHONE_UI_DEMO=host:port,
-// e.g. PHONE_UI_DEMO=0.0.0.0:8099 go test -run UIDemo -timeout 0.
+// messages and a fake sign-in. It only runs with LANDLINE_UI_DEMO=host:port,
+// e.g. LANDLINE_UI_DEMO=0.0.0.0:8099 go test -run UIDemo -timeout 0.
 func TestUIDemo(t *testing.T) {
-	addr := os.Getenv("PHONE_UI_DEMO")
+	addr := os.Getenv("LANDLINE_UI_DEMO")
 	if addr == "" {
-		t.Skip("set PHONE_UI_DEMO=host:port to run")
+		t.Skip("set LANDLINE_UI_DEMO=host:port to run")
 	}
 	setupDirs(t)
 	samples := []struct {
@@ -284,7 +284,7 @@ func TestUIDemo(t *testing.T) {
 	ui.Start()
 	defer ui.Close()
 	publicURL = "http://" + addr
-	if host := os.Getenv("PHONE_UI_DEMO_URL"); host != "" {
+	if host := os.Getenv("LANDLINE_UI_DEMO_URL"); host != "" {
 		publicURL = host
 	}
 	setupWeb(t, f, ui, nil)

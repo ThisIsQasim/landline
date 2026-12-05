@@ -278,6 +278,11 @@ func (p *Phone) onFailed(c *Call, m *Msg) {
 		c.report("ended", failReason(m))
 	}
 	p.endCall(c)
+	if m.Code == 403 {
+		// The network refusing a call can mean it lost our registration.
+		log.Print("call refused with 403: registering again")
+		p.regAt = time.Now()
+	}
 }
 
 // Q.850 cause codes, as carried in a Reason header, in plain words.

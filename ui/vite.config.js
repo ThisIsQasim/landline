@@ -9,10 +9,10 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       injectRegister: false,
-      includeAssets: ["icon.svg", "apple-touch-icon.png", "audio-worklet.js"],
+      includeAssets: ["icon.svg", "apple-touch-icon.png", "audio-worklet.js", "heartbeat.js"],
       manifest: {
-        name: "Phone",
-        short_name: "Phone",
+        name: "Landline",
+        short_name: "Landline",
         description: "Voicemail and calls for the home line",
         start_url: "/",
         scope: "/",
@@ -20,8 +20,8 @@ export default defineConfig({
         background_color: "#f6f7f9",
         theme_color: "#2563eb",
         icons: [
-          { src: "icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "icon-512.png", sizes: "512x512", type: "image/png" },
+          { src: "icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
           { src: "icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },

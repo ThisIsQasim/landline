@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/binary"
 	"encoding/json"
@@ -28,8 +29,8 @@ import (
 var webFiles embed.FS
 
 const (
-	sessionCookie = "phone_session"
-	loginCookie   = "phone_login"
+	sessionCookie = "landline_session"
+	loginCookie   = "landline_login"
 	sessionTTL    = 12 * time.Hour
 )
 
@@ -50,12 +51,13 @@ type webServer struct {
 	phone  *Phone
 	oidc   *oidcProvider
 	key    []byte
-	secure bool   // set Secure on cookies (PUBLIC_URL is https)
-	origin string // scheme://host of PUBLIC_URL, for WebSocket origin checks
+	secure bool       // set Secure on cookies (PUBLIC_URL is https)
+	origin string     // scheme://host of PUBLIC_URL, for WebSocket origin checks
+	rtc    *rtcServer // nil: call audio only over the WebSocket
 
 	lineMu   sync.Mutex
 	line     lineState               // the latest, for pages that open later
-	lineSubs map[chan lineState]bool // open pages
+	lineSubs map[string]*lineWatcher // open pages, by stream ID
 }
 
 func startWeb(p *Phone) *http.Server {
@@ -87,8 +89,9 @@ func webHandler(p *Phone) http.Handler {
 		secure: u.Scheme == "https",
 		origin: u.Scheme + "://" + u.Host,
 	}
+	ws.rtc = startRTC(webrtcPort, webrtcHosts, webrtcSTUN)
 	ws.line = lineState{State: "idle"}
-	ws.lineSubs = map[chan lineState]bool{}
+	ws.lineSubs = map[string]*lineWatcher{}
 	if p != nil {
 		p.onLine = ws.publishLine
 	}
@@ -105,6 +108,8 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
 	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
 	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
+	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
+	mux.HandleFunc("POST /api/line/register", ws.auth(ws.sameOrigin(ws.reregister)))
 	mux.HandleFunc("POST /api/line/voicemail", ws.auth(ws.sameOrigin(ws.toVoicemail)))
 	return securityHeaders(mux)
 }
@@ -352,25 +357,43 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 	writeJSON(w, list)
 }
 
-// Bridge connects an outgoing call's audio to the browser. The browser sends
-// and receives 16-bit little-endian PCM at 8 kHz in 20 ms frames.
+// Bridge connects a call's audio to the browser: over WebRTC while that's up,
+// otherwise over the WebSocket as 16-bit little-endian PCM at 8 kHz in 20 ms
+// frames.
 type Bridge struct {
-	in   chan []byte // A-law from the browser, to send
-	out  chan []byte // PCM to the browser
-	gone atomic.Bool // the browser has left
+	in      chan []byte // A-law from the browser, to send
+	out     chan []byte // PCM to the browser, over the WebSocket
+	gone    atomic.Bool // the browser has left
+	rtc     atomic.Pointer[rtcLink]
+	onlyRTC atomic.Bool // the browser asked for WebRTC only: no WebSocket audio
 }
 
 func newBridge() *Bridge {
 	return &Bridge{in: make(chan []byte, 16), out: make(chan []byte, 50)}
 }
 
-// push queues a frame from the browser. Under network jitter the queue is
-// kept short so the delay doesn't build up.
+// viaRTC says whether the audio is going over WebRTC.
+func (b *Bridge) viaRTC() bool {
+	l := b.rtc.Load()
+	return l != nil && l.up.Load()
+}
+
+// push queues a frame of PCM from the WebSocket.
 func (b *Bridge) push(pcm []byte) {
+	if b.viaRTC() || b.onlyRTC.Load() {
+		return
+	}
 	a := make([]byte, len(pcm)/2)
 	for i := range a {
 		a[i] = linearToAlaw(int16(binary.LittleEndian.Uint16(pcm[2*i:])))
 	}
+	b.pushAlaw(a)
+}
+
+// pushAlaw queues a frame of A-law from the browser. Under network jitter
+// the queue is kept short so the delay doesn't build up.
+func (b *Bridge) pushAlaw(a []byte) {
+	a = append([]byte(nil), a...)
 	for len(b.in) > 8 {
 		select {
 		case <-b.in:
@@ -393,6 +416,13 @@ func (b *Bridge) next() []byte {
 }
 
 func (b *Bridge) audio(p []byte) {
+	if l := b.rtc.Load(); l != nil && l.up.Load() {
+		l.send(p)
+		return
+	}
+	if b.onlyRTC.Load() {
+		return
+	}
 	pcm := make([]byte, 2*len(p))
 	for i, a := range p {
 		binary.LittleEndian.PutUint16(pcm[2*i:], uint16(alawToLinear(a)))
@@ -411,6 +441,8 @@ type callCommand struct {
 	Type   string `json:"type"` // dial, answer, hangup, key
 	Number string `json:"number"`
 	Key    string `json:"key"`
+	Offer  string `json:"offer"` // with dial or answer: the browser's WebRTC offer
+	Media  string `json:"media"` // "webrtc": never fall back to the WebSocket
 }
 
 // call runs one browser call over a WebSocket: JSON commands and events as
@@ -436,6 +468,32 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 		}
 	}
 	notify := func(state, detail string) { send(map[string]string{"type": "state", "state": state, "detail": detail}) }
+
+	// connectRTC sets up WebRTC audio for the call, if the browser offered it.
+	connectRTC := func(offer string) {
+		if offer == "" || ws.rtc == nil || bridge.rtc.Load() != nil {
+			return
+		}
+		answer, link, err := ws.rtc.connect(offer, bridge, func(up bool) {
+			via := "websocket"
+			if up {
+				via = "webrtc"
+			}
+			log.Printf("web: %s's call audio is going over %s", s.Name, via)
+			send(map[string]string{"type": "media", "via": via})
+		})
+		if err != nil {
+			log.Printf("web: WebRTC for %s: %v", s.Name, err)
+			return
+		}
+		bridge.rtc.Store(link)
+		send(map[string]string{"type": "rtc", "sdp": answer})
+	}
+	defer func() {
+		if l := bridge.rtc.Load(); l != nil {
+			l.close()
+		}
+	}()
 
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -479,6 +537,8 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			if call != nil {
 				continue
 			}
+			bridge.onlyRTC.Store(cmd.Media == "webrtc")
+			connectRTC(cmd.Offer)
 			var dialErr error
 			ws.phone.do(func() {
 				if call, dialErr = ws.phone.dial(cmd.Number, bridge, notify); call != nil {
@@ -494,6 +554,8 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			if call != nil {
 				continue
 			}
+			bridge.onlyRTC.Store(cmd.Media == "webrtc")
+			connectRTC(cmd.Offer)
 			var err error
 			ws.phone.do(func() { call, err = ws.phone.pickUp(bridge, notify, s.Name) })
 			if err != nil {
@@ -536,6 +598,21 @@ func (ws *webServer) hangup(call *Call) {
 // three missed pings as a lost connection.
 const linePing = 15 * time.Second
 
+// A page's stream can stay open long after the page is gone: a laptop went to
+// sleep, a phone lost its signal or froze the page. So pages say they're
+// still there every lineBeat, and a page silent for lineStale stops counting
+// as one that can answer calls, and its stream is closed.
+var (
+	lineBeat  = 10 * time.Second
+	lineStale = 30 * time.Second
+)
+
+// lineWatcher is one open page's stream.
+type lineWatcher struct {
+	ch   chan lineState
+	seen atomic.Int64 // when the page last said it's there, Unix ns; 0 before it first does
+}
+
 // publishLine passes a line state change to every open page. It runs on the
 // phone's loop, so it never waits on a slow page: one that falls behind
 // skips to the latest state.
@@ -543,27 +620,29 @@ func (ws *webServer) publishLine(s lineState) {
 	ws.lineMu.Lock()
 	defer ws.lineMu.Unlock()
 	ws.line = s
-	for ch := range ws.lineSubs {
+	for _, lw := range ws.lineSubs {
 		select {
-		case <-ch: // drop a state the page hasn't taken yet
+		case <-lw.ch: // drop a state the page hasn't taken yet
 		default:
 		}
-		ch <- s
+		lw.ch <- s
 	}
 }
 
 // watchLine streams the line state to a page as server-sent events: the
-// current state first, then every change.
+// stream's ID first (an "id" event, for the page's heartbeats), the current
+// state, then every change.
 func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *session) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	ch := make(chan lineState, 1)
+	id := rand.Text()
+	lw := &lineWatcher{ch: make(chan lineState, 1)}
 	ws.lineMu.Lock()
-	ws.lineSubs[ch] = true
-	ch <- ws.line
+	ws.lineSubs[id] = lw
+	lw.ch <- ws.line
 	ws.lineMu.Unlock()
 	if ws.phone != nil {
 		ws.phone.watchers.Add(1)
@@ -571,7 +650,7 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	}
 	defer func() {
 		ws.lineMu.Lock()
-		delete(ws.lineSubs, ch)
+		delete(ws.lineSubs, id)
 		ws.lineMu.Unlock()
 	}()
 
@@ -580,17 +659,30 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	if _, err := fmt.Fprintf(w, "event: id\ndata: %s\n\n", id); err != nil {
+		return
+	}
 	flusher.Flush()
 
 	// A ping now and then keeps proxies from closing an idle stream, notices
 	// a page that went away, and tells the page its link to us still works.
 	keepalive := time.NewTicker(linePing)
 	defer keepalive.Stop()
+	check := time.NewTicker(lineStale / 6)
+	defer check.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case st := <-ch:
+		case <-check.C:
+			// Pages from before heartbeats never send one; they count
+			// until their stream closes.
+			if seen := lw.seen.Load(); seen != 0 && time.Since(time.Unix(0, seen)) > lineStale {
+				log.Printf("web: %s's page went quiet; it no longer answers calls", s.Name)
+				return
+			}
+			continue
+		case st := <-lw.ch:
 			b, _ := json.Marshal(st)
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 				return
@@ -604,10 +696,36 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 	}
 }
 
+// lineAlive is a page's heartbeat for its line stream. A stream that's gone
+// answers 404, telling the page to open a new one.
+func (ws *webServer) lineAlive(w http.ResponseWriter, r *http.Request, s *session) {
+	ws.lineMu.Lock()
+	lw := ws.lineSubs[r.URL.Query().Get("id")]
+	ws.lineMu.Unlock()
+	if lw == nil {
+		http.Error(w, "no such stream", http.StatusNotFound)
+		return
+	}
+	lw.seen.Store(time.Now().UnixNano())
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // toVoicemail has the voicemail answer the ringing call now.
 func (ws *webServer) toVoicemail(w http.ResponseWriter, r *http.Request, s *session) {
 	if ws.phone != nil {
 		ws.phone.do(func() { ws.phone.sendToVoicemail(s.Name) })
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// reregister registers the line again now, and says whether that worked.
+func (ws *webServer) reregister(w http.ResponseWriter, r *http.Request, s *session) {
+	ok := false
+	if ws.phone != nil {
+		ws.phone.do(func() {
+			log.Printf("web: %s asked to register again", s.Name)
+			ok = ws.phone.renew()
+		})
+	}
+	writeJSON(w, map[string]bool{"registered": ok})
 }

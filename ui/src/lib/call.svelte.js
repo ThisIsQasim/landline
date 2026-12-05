@@ -13,6 +13,11 @@ export const call = $state({
   phase: "",             // calling, ringing, connected
   muted: false,
   keys: "",              // digits sent during the call
+  via: "",               // the call's audio path: webrtc or websocket
+  lastVia: "",           // the last call's
+  route: "",             // over WebRTC: the server address in use
+  rtt: 0,                // over WebRTC: round trip, ms
+  prefer: localStorage.getItem("media") || "auto", // auto, webrtc or websocket
 });
 
 let ws = null;
@@ -24,6 +29,9 @@ let ended = false;
 let wakeLock = null;
 let ring = null;
 let earlyMedia = false;
+let pc = null;
+let remote = null;
+let stats = null;
 
 function setStatus(text, live = false) {
   call.status = text;
@@ -74,15 +82,25 @@ async function begin(number, command, opening) {
     return;
   }
 
+  const prefer = call.prefer;
+  const offer = prefer === "websocket" ? "" : await offerRTC();
+  if (ended || !call.active) return;
+  if (prefer === "webrtc" && !offer) {
+    cleanup();
+    setStatus("This browser can't use WebRTC");
+    return;
+  }
+
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/call");
   ws.binaryType = "arraybuffer";
   const sock = ws;
   capture.port.onmessage = (e) => {
-    if (call.connected && sock.readyState === WebSocket.OPEN) sock.send(e.data);
+    if (call.connected && call.via !== "webrtc" && sock.readyState === WebSocket.OPEN) sock.send(e.data);
   };
   sock.onopen = () => {
     setStatus(opening);
-    sock.send(JSON.stringify(command));
+    if (prefer !== "webrtc") call.via = call.lastVia = "websocket";
+    sock.send(JSON.stringify({ ...command, offer, media: prefer === "webrtc" ? "webrtc" : "" }));
   };
   sock.onmessage = (e) => {
     if (typeof e.data !== "string") {
@@ -92,6 +110,17 @@ async function begin(number, command, opening) {
       return;
     }
     const ev = JSON.parse(e.data);
+    if (ev.type === "rtc") {
+      pc?.setRemoteDescription({ type: "answer", sdp: ev.sdp }).catch((e) => console.warn("WebRTC answer:", e));
+      return;
+    }
+    if (ev.type === "media") {
+      // Forced to WebRTC, a dropped link means waiting for it, not the WebSocket.
+      call.via = ev.via === "websocket" && call.prefer === "webrtc" ? "" : ev.via;
+      call.lastVia = ev.via;
+      if (ev.via === "webrtc") watchStats();
+      return;
+    }
     if (ev.type !== "state") return;
     if (ev.state === "ringing") {
       call.phase = "ringing";
@@ -110,6 +139,78 @@ async function begin(number, command, opening) {
   };
   sock.onclose = () => finish("Disconnected");
   keepAwake();
+}
+
+// offerRTC starts a WebRTC connection for the call's audio and returns its
+// offer, or "" when the browser can't. The server answers over the WebSocket
+// and says when the audio moves over; until then, and whenever the WebRTC
+// path drops, the audio goes over the WebSocket.
+async function offerRTC() {
+  if (!window.RTCPeerConnection) return "";
+  try {
+    pc = new RTCPeerConnection();
+    const t = pc.addTransceiver(stream.getAudioTracks()[0], { direction: "sendrecv" });
+    // G.711 A-law, the line's own codec: the server passes it through.
+    const pcma = RTCRtpReceiver.getCapabilities?.("audio")?.codecs.filter((c) => c.mimeType.toLowerCase() === "audio/pcma");
+    if (pcma?.length && t.setCodecPreferences) t.setCodecPreferences(pcma);
+    // Made now, while the tap that started the call still allows playing.
+    remote = new Audio();
+    remote.autoplay = true;
+    pc.ontrack = (e) => {
+      remote.srcObject = e.streams[0] || new MediaStream([e.track]);
+      remote.play().catch(() => {});
+    };
+    await pc.setLocalDescription();
+    await gathered(pc, 1500);
+    return pc.localDescription.sdp;
+  } catch {
+    closeRTC();
+    return "";
+  }
+}
+
+// gathered waits until the browser has listed its addresses, or ms.
+function gathered(pc, ms) {
+  return new Promise((done) => {
+    if (pc.iceGatheringState === "complete") return done();
+    const t = setTimeout(done, ms);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") {
+        clearTimeout(t);
+        done();
+      }
+    });
+  });
+}
+
+// watchStats keeps the WebRTC path's address and round trip current.
+function watchStats() {
+  clearInterval(stats);
+  const read = async () => {
+    if (!pc || call.via !== "webrtc") return;
+    const report = await pc.getStats();
+    // The pair in use: Chrome names it on the transport, Firefox flags it.
+    let pair = null;
+    report.forEach((s) => {
+      if (s.type === "transport" && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId);
+      if (!pair && s.type === "candidate-pair" && s.selected) pair = s;
+    });
+    if (!pair) return;
+    const r = report.get(pair.remoteCandidateId);
+    if (r && /^[\d.]+$/.test(r.address || "")) call.route = r.address;
+    if (pair.currentRoundTripTime !== undefined) call.rtt = Math.round(pair.currentRoundTripTime * 1000);
+  };
+  read();
+  stats = setInterval(read, 2000);
+}
+
+function closeRTC() {
+  clearInterval(stats);
+  stats = null;
+  if (pc) pc.close();
+  pc = null;
+  if (remote) remote.srcObject = null;
+  remote = null;
 }
 
 function connected() {
@@ -155,6 +256,10 @@ function finish(detail) {
 
 function cleanup() {
   stopRingback();
+  closeRTC();
+  call.via = "";
+  call.route = "";
+  call.rtt = 0;
   clearInterval(timer);
   timer = null;
   if (ws) {
@@ -220,4 +325,12 @@ function stopRingback() {
   ring.osc.disconnect();
   ring.gain.disconnect();
   ring = null;
+}
+
+// preferMedia sets how calls carry their audio, from the next call on: auto
+// (WebRTC, falling back to the WebSocket), webrtc or websocket only.
+export function preferMedia(p) {
+  call.prefer = p;
+  if (p === "auto") localStorage.removeItem("media");
+  else localStorage.setItem("media", p);
 }

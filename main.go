@@ -1,4 +1,4 @@
-// phone registers the SIP line and runs voicemail on incoming calls. It
+// landline registers the SIP line and runs voicemail on incoming calls. It
 // stays registered until SIGINT, SIGTERM or SIGHUP, then hangs up any call
 // and deregisters. Settings come from the environment; see config.go.
 package main
@@ -105,6 +105,7 @@ type Phone struct {
 	inRequest  bool
 	registered bool            // the line is registered with the provider
 	regSince   time.Time       // when registered last changed
+	regAt      time.Time       // when to register next
 	line       lineState       // last published to web pages
 	onLine     func(lineState) // called on line state changes
 	watchers   atomic.Int32    // web pages watching the line
@@ -598,6 +599,21 @@ func (p *Phone) hangup() {
 	}
 }
 
+// renew registers (again), and sets when to next: before the registration
+// runs out, or after regRetry if it failed.
+func (p *Phone) renew() bool {
+	g, ok := p.register(regExpires)
+	if ok {
+		log.Printf("registered for %ds", g)
+		p.regAt = time.Now().Add(refreshDelay(g))
+	} else {
+		log.Printf("registration failed, retrying in %s", regRetry)
+		p.regAt = time.Now().Add(regRetry)
+	}
+	p.setRegistered(ok)
+	return ok
+}
+
 func refreshDelay(granted int) time.Duration {
 	d := max(granted-60, granted/2)
 	return time.Duration(d) * time.Second
@@ -619,15 +635,7 @@ func main() {
 	}
 	// Without a registration the web UI stays up to say so, and registering
 	// is retried until it works.
-	refreshAt := time.Now().Add(regRetry)
-	if granted, ok := p.register(regExpires); ok {
-		log.Printf("registered for %ds; staying up until stopped", granted)
-		refreshAt = time.Now().Add(refreshDelay(granted))
-		p.setRegistered(true)
-	} else {
-		log.Printf("registration failed, retrying in %s", regRetry)
-		p.setRegistered(false)
-	}
+	p.renew()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	reason := ""
@@ -645,15 +653,8 @@ func main() {
 			f()
 		case <-tick.C:
 			p.tick()
-			if time.Now().After(refreshAt) {
-				g, ok := p.register(regExpires)
-				p.setRegistered(ok)
-				if ok {
-					refreshAt = time.Now().Add(refreshDelay(g))
-				} else {
-					log.Printf("registration failed, retrying in %s", regRetry)
-					refreshAt = time.Now().Add(regRetry)
-				}
+			if !p.regAt.After(time.Now()) {
+				p.renew()
 			}
 		}
 	}

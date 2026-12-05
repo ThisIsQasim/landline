@@ -44,7 +44,15 @@ var (
 	oidcIssuer, oidcClientID     string
 	oidcClientSecret, sessionKey string
 
-	maxRecording = 3 * time.Minute
+	// WebRTC call audio, on one UDP port (0 turns it off; calls then carry
+	// their audio over the WebSocket). Browsers are told to reach it at
+	// webrtcHosts, and at the public address the STUN server sees us at,
+	// always on webrtcPort.
+	webrtcPort  int
+	webrtcHosts []string
+	webrtcSTUN  = "stun.l.google.com:19302"
+
+	maxRecording = 5 * time.Minute
 	minRecording = time.Second // shorter recordings aren't saved
 	pinTimeout   = 15 * time.Second
 )
@@ -87,6 +95,13 @@ func loadConfig() {
 		sessionKey = mustEnv("SESSION_KEY")
 		if len(sessionKey) < 32 {
 			log.Fatal("SESSION_KEY must be at least 32 characters")
+		}
+		envInt("WEBRTC_PORT", &webrtcPort)
+		if v := os.Getenv("WEBRTC_HOSTS"); v != "" {
+			webrtcHosts = strings.Split(v, ",")
+		}
+		if v, ok := os.LookupEnv("WEBRTC_STUN"); ok {
+			webrtcSTUN = v // empty: don't look for a public address
 		}
 	}
 }

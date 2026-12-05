@@ -76,13 +76,57 @@
   function stopDeleting() {
     clearTimeout(repeat);
   }
+
+  // Typing on a keyboard works like the keypad, unless another field has
+  // the keys: digits, * # and + dial (or, on a call, send tones),
+  // Backspace deletes, Enter calls and Escape clears.
+  let pressed = $state("");
+  let pressedTimer;
+
+  function flash(d) {
+    pressed = d;
+    clearTimeout(pressedTimer);
+    pressedTimer = setTimeout(() => (pressed = ""), 150);
+  }
+
+  function keyboard(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const t = e.target;
+    if (t.closest?.("input, textarea, select, [contenteditable]")) return;
+    const k = e.key;
+    if (call.active) {
+      if (/^[0-9*#]$/.test(k) && call.connected) {
+        e.preventDefault();
+        showKeys = true;
+        sendKey(k);
+        flash(k);
+      }
+      return;
+    }
+    if (/^[0-9*#+]$/.test(k)) {
+      e.preventDefault();
+      call.number += k;
+      flash(k === "+" ? "0" : k);
+    } else if (k === "Backspace" && call.number) {
+      e.preventDefault();
+      backspace();
+    } else if (k === "Enter" && call.number && !t.closest?.("button, a")) {
+      e.preventDefault();
+      startCall();
+    } else if (k === "Escape" && call.number && !document.querySelector(".menu")) {
+      call.number = "";
+    }
+  }
 </script>
+
+<svelte:window onkeydown={keyboard} />
 
 {#snippet keypad(disabled)}
   <div class="keypad">
     {#each keys as [d, letters] (d)}
       <button
         class="key"
+        class:pressed={pressed === d}
         {disabled}
         onclick={() => press(d)}
         onpointerdown={() => down(d)}
@@ -146,6 +190,8 @@
     <div class="number-row">
       <input
         id="number"
+        class:long={call.number.length > 11}
+        class:longer={call.number.length > 13}
         type="tel"
         inputmode="tel"
         autocomplete="tel"
