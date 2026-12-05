@@ -3,7 +3,8 @@
   import { getJSON, SignedOut } from "./lib/api.js";
   import { line } from "./lib/line.svelte.js";
   import { post, refreshUnread } from "./lib/unread.svelte.js";
-  import { callerName, duration, formatWhen } from "./lib/format.js";
+  import { duration, formatWhen } from "./lib/format.js";
+  import { who } from "./lib/contacts.svelte.js";
 
   let { onSignedOut } = $props();
 
@@ -58,7 +59,7 @@
     player.play();
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: "Message from " + callerName(m.caller),
+        title: "Message from " + who(m.caller),
         artist: formatWhen(new Date(m.time)),
       });
     }
@@ -67,7 +68,7 @@
   let deleting = $state(null);
 
   async function remove(m) {
-    if (!confirm("Delete the message from " + callerName(m.caller) + "?")) return;
+    if (!confirm("Delete the message from " + who(m.caller) + "?")) return;
     deleting = m.id;
     try {
       const res = await fetch("/api/messages/" + encodeURIComponent(m.id), { method: "DELETE" });
@@ -117,7 +118,7 @@
       <li class="message" class:unheard={!m.heard}>
         <button
           class="play"
-          aria-label={(current && !paused ? "Pause" : "Play") + " message from " + callerName(m.caller)}
+          aria-label={(current && !paused ? "Pause" : "Play") + " message from " + who(m.caller)}
           onclick={() => toggle(m)}
         >
           {#if current && !paused}
@@ -126,12 +127,12 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
           {/if}
         </button>
-        <div class="caller">{#if !m.heard}<span class="dot" title="Not played"><span class="sr-only">Not played: </span></span>{/if}{callerName(m.caller)}</div>
+        <div class="caller">{#if !m.heard}<span class="dot" title="Not played"><span class="sr-only">Not played: </span></span>{/if}{who(m.caller)}</div>
         <div class="length">{duration(m.seconds)}</div>
         <div class="when">{formatWhen(new Date(m.time))}</div>
         <button
           class="delete"
-          aria-label={"Delete message from " + callerName(m.caller)}
+          aria-label={"Delete message from " + who(m.caller)}
           disabled={deleting === m.id}
           onclick={() => remove(m)}
         >

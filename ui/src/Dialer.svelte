@@ -1,7 +1,9 @@
 <script>
   import Handset from "./Handset.svelte";
   import { call, startCall, hangup, sendKey, toggleMute } from "./lib/call.svelte.js";
-  import { callerName, formatNumber } from "./lib/format.js";
+  import { formatNumber } from "./lib/format.js";
+  import { who, nameOf, dialNumber } from "./lib/contacts.svelte.js";
+  import ContactPicker from "./ContactPicker.svelte";
 
   const keys = [
     ["1", ""], ["2", "ABC"], ["3", "DEF"],
@@ -13,6 +15,12 @@
   let holdTimer = null;
   let held = false;
   let showKeys = $state(false);
+  let picking = $state(false); // choosing a contact instead of typing
+
+  function pick(number) {
+    call.number = number;
+    picking = false;
+  }
 
   // Each call starts with the keypad hidden.
   $effect(() => {
@@ -54,6 +62,16 @@
     el.setSelectionRange(at, at);
   }
 
+  // With the field empty, a number can be pasted in: as it would be
+  // dialled, without its spaces, dashes or the +92 of a Pakistani number.
+  const canPaste = !!navigator.clipboard?.readText;
+
+  async function paste() {
+    const text = await navigator.clipboard.readText().catch(() => "");
+    const number = dialNumber(text.replace(/[^\d+]/g, "").replace(/(.)\+/g, "$1"));
+    if (number) call.number = number;
+  }
+
   function backspace() {
     call.number = call.number.slice(0, -1);
   }
@@ -90,7 +108,7 @@
   }
 
   function keyboard(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || picking) return;
     const t = e.target;
     if (t.closest?.("input, textarea, select, [contenteditable]")) return;
     const k = e.key;
@@ -151,7 +169,7 @@
       <div class="avatar" class:pulse={!call.connected}>
         <Handset />
       </div>
-      <div class="incall-number">{callerName(call.dialed)}</div>
+      <div class="incall-number">{who(call.dialed)}</div>
       <div class="status" class:live={call.live} aria-live="polite">{call.status}</div>
     </div>
 
@@ -184,10 +202,15 @@
     </div>
 
   </div>
+{:else if picking}
+  <ContactPicker onPick={pick} onClose={() => (picking = false)} />
 {:else}
   <div class="dialer">
-    <div class="status" aria-live="polite">{call.status}</div>
+    <div class="status" class:named={!call.status && nameOf(call.number)} aria-live="polite">{call.status || nameOf(call.number)}</div>
     <div class="number-row">
+      <button class="icon" aria-label="Contacts" title="Contacts" onclick={() => (picking = true)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z"/></svg>
+      </button>
       <input
         id="number"
         class:long={call.number.length > 11}
@@ -200,11 +223,14 @@
         oninput={typed}
         onkeydown={(e) => e.key === "Enter" && startCall()}
       />
+      {#if !call.number}
+        <button class="icon" class:hidden={!canPaste} aria-label="Paste a number" title="Paste" disabled={!canPaste} onclick={paste}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-4.2a3 3 0 0 0-5.6 0H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7-.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM19 19H5V5h2v3h10V5h2z"/></svg>
+        </button>
+      {:else}
       <button
         class="icon"
-        class:hidden={!call.number}
         aria-label="Delete last digit"
-        disabled={!call.number}
         onpointerdown={startDeleting}
         onpointerup={stopDeleting}
         onpointerleave={stopDeleting}
@@ -214,6 +240,7 @@
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5H8.5L2 12l6.5 7H21a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1zm-3.3 9.3-1.4 1.4-2.3-2.3-2.3 2.3-1.4-1.4 2.3-2.3-2.3-2.3 1.4-1.4 2.3 2.3 2.3-2.3 1.4 1.4-2.3 2.3z"/></svg>
       </button>
+      {/if}
     </div>
     {@render keypad(false)}
     <div class="call-buttons">

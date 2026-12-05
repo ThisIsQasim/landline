@@ -43,6 +43,27 @@ Web calls send their audio over WebRTC (DTLS-SRTP, G.711 A-law passed through un
 
 The client registers at start and renews as needed. A failed registration is retried every `REGISTER_RETRY`, and meanwhile the web UI shows the line as down. It stays up until it gets SIGINT, SIGTERM or SIGHUP. Then it hangs up any call and deregisters. SIGKILL can't be caught, so after one the registration lapses on its own within `REGISTER_EXPIRES` seconds.
 
+## Contacts
+
+Each person's contacts give callers their names, in their own lists, call screens and notifications only. They come from a vCard file imported in the menu (on an iPhone: Contacts, Lists, long-press a list, Export), or from a Shortcut that sends them whenever it runs. Each upload replaces that person's previous contacts.
+
+The Shortcut connects without any password. It asks for a token, opens a page where the person signs in and approves it, and from then on sends contacts with that token. The token only lets it replace that person's contacts, and the server keeps only its hash. Connecting another Shortcut, or Disconnect in the menu, ends the old one.
+
+To build the Shortcut, named Landline Contacts, in the Shortcuts app:
+
+1. **Get File** `Landline/token.txt` from the Shortcuts folder, with Error If Not Found off.
+2. **If** File does not have any value:
+   1. **Get Contents of URL** `https://landline.example.com/api/contacts/token`, method POST.
+   2. **Get Dictionary Value** `token` from it, then **Save File** to `Landline/token.txt`, with Ask Where to Save off and Overwrite on.
+   3. **Get Dictionary Value** `url` from the Contents of URL, then **Show Web Page** with it. Sign in, tap Connect, then close the window to go back to the Shortcut.
+   4. **Set Variable** Token to the dictionary's `token`.
+3. **Otherwise**: **Set Variable** Token to File.
+4. **Find Contacts**, with no filter, and **Make Archive** of them as a .zip: a vCard file for each contact.
+5. **Get Contents of URL** `https://landline.example.com/api/contacts/sync`, method POST, header `Authorization` set to `Bearer ` and Token, request body File, set to the Archive. A Form body sends only the contacts' names, and a File body of the contacts themselves only the first one.
+6. **If** Contents of URL contains `not connected`: **Delete File** `Landline/token.txt`, so the next run connects again. **Otherwise, if** it doesn't contain `saved`: **Show Alert** with Contents of URL.
+
+Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run immediately, that runs it.
+
 ## Build
 
 ```

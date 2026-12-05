@@ -5,7 +5,8 @@
   import { call, answerCall, preferMedia, useMic, useSpeaker } from "./lib/call.svelte.js";
   import { devices, canPickSpeaker, listDevices, nameDevices } from "./lib/devices.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
-  import { callerName, since } from "./lib/format.js";
+  import { since } from "./lib/format.js";
+  import { contacts, who, loadContacts, forgetContacts, importContacts, clearContacts, disconnectShortcut } from "./lib/contacts.svelte.js";
   import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
   import { push, checkPush, setPush, stopPush, clearNotifications } from "./lib/push.svelte.js";
   import IncomingCall from "./IncomingCall.svelte";
@@ -51,6 +52,7 @@
 
   function signedOut() {
     stopWatching();
+    forgetContacts();
     unread.messages = unread.missed = 0;
     navigator.clearAppBadge?.().catch(() => {});
     me = null;
@@ -131,6 +133,35 @@
       document.title = "Landline";
     }
   });
+
+  // Contacts, from a vCard file or the Shortcut.
+  let contactsNote = $state("");
+  let importing = $state(false);
+  const contactsStatus = $derived(
+    contacts.shortcut.connected
+      ? (contacts.shortcut.synced ? `Sent by your Shortcut, last at ${since(contacts.shortcut.synced)}.` : "Shortcut connected. Nothing sent yet.")
+      : contacts.count ? "Imported from a vCard file."
+      : "Import a vCard file, or run the Landline Contacts Shortcut."
+  );
+  async function importFile(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = "";
+    if (!file) return;
+    importing = true;
+    try {
+      const n = await importContacts(file);
+      contactsNote = `Imported ${n} ${n === 1 ? "number" : "numbers"}.`;
+    } catch (err) {
+      contactsNote = err.message;
+    } finally {
+      importing = false;
+    }
+  }
+  async function removeContacts() {
+    if (!confirm("Remove your contacts from Landline?" + (contacts.shortcut.connected ? " Your Shortcut will send them again next time it runs." : ""))) return;
+    await clearContacts().catch(() => {});
+    contactsNote = "";
+  }
 
   // Registering the line again from the menu.
   let reg = $state(""); // "", working, done or failed
@@ -220,11 +251,13 @@
     view = "app";
     watchLine();
     checkPush().catch(() => {});
+    loadContacts().catch(() => {});
     clearNotifications().catch(() => {});
     document.addEventListener("visibilitychange", () => {
       if (view !== "app" || document.visibilityState !== "visible") return;
       refreshUnread();
       clearNotifications().catch(() => {});
+      loadContacts().catch(() => {});
     });
     // A tapped notification opens its tab here.
     navigator.serviceWorker?.addEventListener("message", (e) => {
@@ -291,6 +324,25 @@
                 />
               </label>
               <small>{pushNote[push.state]}</small>
+            </div>
+            <div class="contacts">
+              <div class="contacts-head">
+                <span>Contacts</span>
+                <span class="muted">{contacts.count || "None"}</span>
+              </div>
+              <small>{contactsNote || contactsStatus}</small>
+              <div class="contacts-actions">
+                <label class="link" class:busy={importing}>
+                  {importing ? "Importing…" : "Import file"}
+                  <input type="file" accept=".vcf,text/vcard,text/x-vcard" class="sr-only" disabled={importing} onchange={importFile} />
+                </label>
+                {#if contacts.shortcut.connected}
+                  <button class="link" onclick={() => disconnectShortcut().catch(() => {})}>Disconnect</button>
+                {/if}
+                {#if contacts.count}
+                  <button class="link danger" onclick={removeContacts}>Remove</button>
+                {/if}
+              </div>
             </div>
             <fieldset class="seg">
               <legend>Connection</legend>
@@ -390,7 +442,7 @@
     {/if}
     {#if onVoicemail}
       <div class="banner onvoicemail">
-        <span>{callerName(line.number)} is on the voicemail</span>
+        <span>{who(line.number)} is on the voicemail</span>
         <button class="link" onclick={answer}>Pick up</button>
       </div>
     {/if}

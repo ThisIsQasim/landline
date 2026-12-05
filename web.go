@@ -44,6 +44,7 @@ type loginState struct {
 	State    string `json:"state"`
 	Nonce    string `json:"nonce"`
 	Verifier string `json:"verifier"`
+	Next     string `json:"next,omitempty"`
 	Exp      int64  `json:"exp"`
 }
 
@@ -117,6 +118,14 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /api/push", ws.auth(ws.pushKey))
 	mux.HandleFunc("POST /api/push", ws.auth(ws.sameOrigin(ws.subscribe)))
 	mux.HandleFunc("DELETE /api/push", ws.auth(ws.sameOrigin(ws.unsubscribe)))
+	mux.HandleFunc("GET /api/contacts", ws.auth(ws.listContacts))
+	mux.HandleFunc("POST /api/contacts", ws.auth(ws.sameOrigin(ws.importContacts)))
+	mux.HandleFunc("DELETE /api/contacts", ws.auth(ws.sameOrigin(ws.clearContacts)))
+	mux.HandleFunc("DELETE /api/contacts/shortcut", ws.auth(ws.sameOrigin(ws.disconnectShortcut)))
+	mux.HandleFunc("POST /api/contacts/token", ws.newLinkToken)
+	mux.HandleFunc("POST /api/contacts/sync", ws.syncContacts)
+	mux.HandleFunc("GET /contacts/link", ws.linkStart)
+	mux.HandleFunc("POST /contacts/link", ws.auth(ws.sameOrigin(ws.linkApprove)))
 	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
 	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
 	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
@@ -167,6 +176,10 @@ func (ws *webServer) clearCookie(w http.ResponseWriter, name, path string) {
 func (ws *webServer) login(w http.ResponseWriter, r *http.Request) {
 	st := loginState{State: randToken(), Nonce: randToken(), Verifier: randToken(),
 		Exp: time.Now().Add(10 * time.Minute).Unix()}
+	// Where to go after: only pages that ask for it.
+	if r.URL.Query().Get("next") == "/contacts/link" {
+		st.Next = "/contacts/link"
+	}
 	u, err := ws.oidc.authURL(r.Context(), st.State, st.Nonce, st.Verifier)
 	if err != nil {
 		log.Printf("login: %v", err)
@@ -214,7 +227,11 @@ func (ws *webServer) callback(w http.ResponseWriter, r *http.Request) {
 	v, _ := sign(ws.key, s)
 	ws.setCookie(w, sessionCookie, v, "/", sessionTTL)
 	log.Printf("web login: %s", name)
-	http.Redirect(w, r, "/", http.StatusFound)
+	next := "/"
+	if st.Next == "/contacts/link" {
+		next = st.Next
+	}
+	http.Redirect(w, r, next, http.StatusFound)
 }
 
 func (ws *webServer) logout(w http.ResponseWriter, r *http.Request) {

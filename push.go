@@ -197,10 +197,11 @@ func dropPushSub(d *sql.DB, endpoint string) {
 
 // pushNote is a notification's content; the service worker words it.
 type pushNote struct {
-	Kind    string  `json:"kind"`    // ring, message, missed, answered
-	Tag     string  `json:"tag"`     // one notification per call: later ones replace it
-	Number  string  `json:"number"`  // the caller
-	Seconds float64 `json:"seconds"` // a message's length
+	Kind    string  `json:"kind"`           // ring, message, missed, answered
+	Tag     string  `json:"tag"`            // one notification per call: later ones replace it
+	Number  string  `json:"number"`         // the caller
+	Name    string  `json:"name,omitempty"` // the caller, from the device's person's contacts
+	Seconds float64 `json:"seconds"`        // a message's length
 	User    string  `json:"user,omitempty"`
 	Unread  *int    `json:"unread,omitempty"` // for the app icon's badge
 }
@@ -278,8 +279,13 @@ func sendAll(n pushNote, ttl int, urgency string) {
 	}
 	rows.Close()
 	counts := map[string]int{}
+	names := map[string]string{}
 	for _, s := range subs {
 		m := n
+		if _, ok := names[s.user]; !ok {
+			names[s.user] = contactName(d, s.user, n.Number)
+		}
+		m.Name = names[s.user]
 		if m.Kind != "ring" {
 			if _, ok := counts[s.user]; !ok {
 				msgs, missed := unreadCounts(d, s.user)

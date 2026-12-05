@@ -7,7 +7,7 @@ import { callerName, duration } from "./lib/format.js";
 // the network, so nothing private is cached.
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
-registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/auth\//, /^\/api\//] }));
+registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/auth\//, /^\/api\//, /^\/contacts\//] }));
 
 // A new version takes over when the page says there's no call to cut off.
 self.addEventListener("message", (e) => {
@@ -16,7 +16,7 @@ self.addEventListener("message", (e) => {
 
 // What each kind of notification says, and where tapping it goes.
 function words(n) {
-  const who = callerName(n.number);
+  const who = n.name || callerName(n.number);
   switch (n.kind) {
     case "ring":
       return { title: who, body: "Incoming call", tab: "dialer" };

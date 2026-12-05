@@ -1,7 +1,7 @@
 <script>
   import Handset from "./Handset.svelte";
   import { line, sendToVoicemail } from "./lib/line.svelte.js";
-  import { callerName } from "./lib/format.js";
+  import { who } from "./lib/contacts.svelte.js";
 
   let { onAnswer } = $props();
   let sending = $state(false);
@@ -21,7 +21,7 @@
     <div class="avatar pulse">
       <Handset />
     </div>
-    <div class="incall-number" id="incoming-number">{callerName(line.number)}</div>
+    <div class="incall-number" id="incoming-number">{who(line.number)}</div>
     <div class="status" role="alert">Incoming call</div>
   </div>
   <div class="incoming-actions">

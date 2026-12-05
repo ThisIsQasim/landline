@@ -155,6 +155,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .seg span { display: block; text-align: center; padding: 7px 4px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .seg input:checked + span { background: var(--seg-on); color: var(--text); box-shadow: var(--shadow); }
 .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.contacts-head { display: flex; justify-content: space-between; gap: 16px; }
+.contacts-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.contacts-actions .link { font-size: 0.85rem; cursor: pointer; }
+.contacts-actions .link.busy { color: var(--muted); }
+.contacts-actions .link.danger { color: var(--red); }
+.contacts-actions label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .menu .signout {
   display: block;
   width: 100%;
@@ -351,6 +357,19 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
 .recent .callback svg { width: 20px; height: 20px; fill: currentColor; }
 .list.recents { gap: 0; }
+.recent { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.recent.static { cursor: default; }
+.recent .org { font-weight: 400; color: var(--muted); }
+.recent.open .caller { white-space: normal; }
+.recent.missed .org { color: var(--muted); }
+.recent .details { grid-column: 2 / span 3; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-top: 8px; }
+.recent .saved-number {
+  border: 0; background: none; padding: 6px 0; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: left;
+}
+.recent .saved-number .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; margin-right: 6px; }
+.recent .saved-number .this { color: var(--muted); font-size: 0.8rem; margin-left: 8px; }
+.recent .at { color: var(--muted); font-size: 0.85rem; padding: 4px 0; }
+.recent .copy { padding: 6px 0; }
 
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 .error { color: var(--red); }
@@ -367,8 +386,6 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .status.live { color: var(--green); font-weight: 600; }
 
 .number-row { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 320px; }
-/* Balances the delete button so the number sits in the middle. */
-.number-row::before { content: ""; flex: none; width: 42px; }
 #number {
   flex: 1;
   min-width: 0;
@@ -412,6 +429,43 @@ main.has-tabs { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .key small { font-size: 0.62rem; letter-spacing: 0.12em; color: var(--muted); min-height: 1em; }
 
 .call-buttons { display: flex; justify-content: center; }
+.status.named { color: var(--text); font-weight: 600; }
+
+/* Picking a contact to call: the search at the bottom, and the list growing
+   up from it, scrolling on its own. The page is as tall as what's visible,
+   so the keyboard doesn't cover the search; the tabs step aside for it. */
+html.picking { overflow: hidden; }
+html.picking #app {
+  position: fixed; left: 0; right: 0; top: var(--visible-top, 0); min-height: 0;
+  height: var(--visible-height, 100dvh);
+}
+html.picking main.fill { min-height: 0; }
+html.keyboard .dock { display: none; }
+html.keyboard main.has-tabs { padding-bottom: 6px; }
+.picker { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 420px; margin: 0 auto; }
+.col.fill:has(.picker) { overflow: hidden; }
+.picker-note { margin-top: auto; padding: 24px 0; }
+.contact-list {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column-reverse; gap: 0;
+}
+.contact-list li { border-top: 1px solid var(--line); }
+.contact {
+  display: grid; width: 100%; text-align: left; gap: 2px; padding: 10px 4px;
+  border: 0; background: none; color: var(--text); font: inherit;
+}
+.contact:active { background: var(--key); }
+.contact-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contact-number { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.contact-org { font-weight: 400; color: var(--muted); }
+.contact-label { margin-right: 6px; font-weight: 600; }
+.contact-list .more-contacts { border: 0; text-align: center; padding: 12px 0; }
+.picker-search { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.search {
+  flex: 1; min-width: 0; font: inherit; font-size: 1rem; color: var(--text);
+  background: var(--key); border: 0; border-radius: 10px; padding: 10px 12px; outline: none;
+}
+.search:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .round {
   width: 68px;
   height: 68px;

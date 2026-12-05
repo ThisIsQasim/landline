@@ -186,6 +186,9 @@ func callDB() (*sql.DB, error) {
 	if err == nil {
 		err = initPush(d)
 	}
+	if err == nil {
+		err = initContacts(d)
+	}
 	if err != nil {
 		d.Close()
 		return nil, err
