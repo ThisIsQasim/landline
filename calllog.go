@@ -40,7 +40,9 @@ func callerNumber(uri string) string {
 // trackCalls logs the previous call once it's no longer the current one.
 func (p *Phone) trackCalls() {
 	if p.lastCall != nil && p.lastCall != p.call {
-		logCall(p.lastCall, time.Now())
+		if r, ok := logCall(p.lastCall, time.Now()); ok && p.onLogged != nil {
+			p.onLogged(p.lastCall, r)
+		}
 	}
 	p.lastCall = p.call
 }
@@ -77,28 +79,35 @@ func recordFor(c *Call, end time.Time) callRecord {
 	return r
 }
 
-func logCall(c *Call, end time.Time) {
+// logCall logs a finished call, and gives its record; ok is false if it
+// wasn't logged.
+func logCall(c *Call, end time.Time) (r callRecord, ok bool) {
 	if c.started.IsZero() {
-		return
+		return r, false
 	}
 	d, err := callDB()
 	if err != nil {
 		log.Printf("call log: %v", err)
-		return
+		return r, false
 	}
-	insertCall(d, recordFor(c, end))
+	r = recordFor(c, end)
+	r.ID = insertCall(d, r)
+	return r, r.ID != 0
 }
 
-func insertCall(d *sql.DB, r callRecord) {
+func insertCall(d *sql.DB, r callRecord) int64 {
 	res, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Time, r.Direction, r.Number, r.Result, r.Detail, r.Seconds, r.User, r.Message)
 	if err != nil {
 		log.Printf("call log: %v", err)
-		return
+		return 0
 	}
-	if id, err := res.LastInsertId(); err == nil {
-		logged.Store(id)
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0
 	}
+	logged.Store(id)
+	return id
 }
 
 // readCallLog returns up to limit records, newest first: with before, only
@@ -173,6 +182,9 @@ func callDB() (*sql.DB, error) {
 	)`)
 	if err == nil {
 		err = initUnread(d)
+	}
+	if err == nil {
+		err = initPush(d)
 	}
 	if err != nil {
 		d.Close()

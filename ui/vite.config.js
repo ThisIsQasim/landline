@@ -9,6 +9,11 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       injectRegister: false,
+      // Our own service worker, for notifications; the build adds the list of
+      // files to keep.
+      strategies: "injectManifest",
+      srcDir: "src",
+      filename: "sw.js",
       includeAssets: ["icon.svg", "apple-touch-icon.png", "audio-worklet.js", "heartbeat.js"],
       manifest: {
         name: "Landline",
@@ -25,11 +30,8 @@ export default defineConfig({
           { src: "icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ["**/*.{js,css,html,svg,png}"],
-        navigateFallback: "/index.html",
-        // Sign-in and the API always go to the network; nothing private is cached.
-        navigateFallbackDenylist: [/^\/auth\//, /^\/api\//],
       },
     }),
   ],

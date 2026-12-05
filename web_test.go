@@ -292,7 +292,8 @@ func TestUIDemo(t *testing.T) {
 	setupWeb(t, f, ui, nil)
 	publicURL = strings.TrimSuffix(publicURL, "/")
 	// POST /demo/call has someone call while the page is open: a missed call
-	// and, with ?message=1, a message too.
+	// and, with ?message=1, a message too. Devices with notifications on hear
+	// of it.
 	mux := http.NewServeMux()
 	mux.Handle("/", webHandler(nil))
 	mux.HandleFunc("POST /demo/call", func(w http.ResponseWriter, r *http.Request) {
@@ -301,11 +302,19 @@ func TestUIDemo(t *testing.T) {
 		if r.URL.Query().Get("message") != "" {
 			c.Result, c.Seconds = "message", 6
 			name := now.Format("20060102-150405") + "-" + c.Number + ".wav"
+			c.Message = name
 			_ = os.WriteFile(filepath.Join(messagesDir, name), alawWAV(make([]byte, 48000)), 0o644)
 		}
 		d, _ := callDB()
-		insertCall(d, c)
+		c.ID = insertCall(d, c)
+		callEnded(&Call{callID: r.URL.Query().Get("id")}, c)
 		writeJSON(w, map[string]int64{"log": logged.Load()})
+	})
+	// POST /demo/ring?id=X notifies devices of a ringing call; /demo/call?id=X
+	// then ends it.
+	mux.HandleFunc("POST /demo/ring", func(w http.ResponseWriter, r *http.Request) {
+		ringing(lineState{ID: r.URL.Query().Get("id"), State: "ringing", Number: "+923330000567"})
+		w.WriteHeader(http.StatusNoContent)
 	})
 	ui.Config.Handler = mux
 	t.Logf("UI demo on %s", publicURL)

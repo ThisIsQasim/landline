@@ -92,20 +92,25 @@ func (ws *webServer) unread(w http.ResponseWriter, r *http.Request, s *session) 
 		http.Error(w, "unavailable", http.StatusInternalServerError)
 		return
 	}
-	heard := heardBy(d, s.Sub)
-	messages := 0
+	messages, missed := unreadCounts(d, s.Sub)
+	writeJSON(w, map[string]int{"messages": messages, "missed": missed})
+}
+
+// unreadCounts is how many messages user hasn't played and how many calls
+// they missed since they last looked at Recents.
+func unreadCounts(d *sql.DB, user string) (messages, missed int) {
+	heard := heardBy(d, user)
 	for _, f := range listMessages() {
 		name := filepath.Base(f)
 		if messageName.MatchString(name) && !heard[name] {
 			messages++
 		}
 	}
-	var missed int
 	if err := d.QueryRow(`SELECT COUNT(*) FROM calls WHERE id > ? AND direction = 'in' AND result = 'missed'`,
-		seenCalls(d, s.Sub)).Scan(&missed); err != nil {
+		seenCalls(d, user)).Scan(&missed); err != nil {
 		log.Printf("unread: %v", err)
 	}
-	writeJSON(w, map[string]int{"messages": messages, "missed": missed})
+	return messages, missed
 }
 
 // heardMessage records that the person played a message.

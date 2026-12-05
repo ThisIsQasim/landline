@@ -94,6 +94,11 @@ func webHandler(p *Phone) http.Handler {
 	ws.lineSubs = map[string]*lineWatcher{}
 	if p != nil {
 		p.onLine = ws.publishLine
+		p.onRing = ringing
+		p.onLogged = callEnded
+	}
+	if _, err := callDB(); err != nil {
+		log.Printf("call log: %v", err)
 	}
 	static, _ := fs.Sub(webFiles, "web")
 	mux := http.NewServeMux()
@@ -109,6 +114,9 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
 	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
 	mux.HandleFunc("GET /api/unread", ws.auth(ws.unread))
+	mux.HandleFunc("GET /api/push", ws.auth(ws.pushKey))
+	mux.HandleFunc("POST /api/push", ws.auth(ws.sameOrigin(ws.subscribe)))
+	mux.HandleFunc("DELETE /api/push", ws.auth(ws.sameOrigin(ws.unsubscribe)))
 	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
 	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
 	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
@@ -277,7 +285,7 @@ func (ws *webServer) listMessages(w http.ResponseWriter, r *http.Request, s *ses
 			continue
 		}
 		list = append(list, messageInfo{ID: name, Time: t.Format(time.RFC3339), Caller: m[2],
-			Seconds: float64(max(info.Size()-58, 0)) / 8000, Heard: heard[name]})
+			Seconds: wavSeconds(info.Size()), Heard: heard[name]})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID > list[j].ID }) // newest first
 	writeJSON(w, list)
@@ -330,6 +338,22 @@ func (ws *webServer) getMessage(w http.ResponseWriter, r *http.Request, s *sessi
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, id, time.Time{}, bytes.NewReader(pcmWAV(audio)))
+}
+
+// wavSeconds is how long a recording of size bytes plays: 8000 A-law
+// samples a second, after a 58-byte header.
+func wavSeconds(size int64) float64 { return float64(max(size-58, 0)) / 8000 }
+
+// messageSeconds is how long a saved message plays, 0 if it's gone.
+func messageSeconds(name string) float64 {
+	if !messageName.MatchString(name) {
+		return 0
+	}
+	info, err := os.Stat(filepath.Join(messagesDir, name))
+	if err != nil {
+		return 0
+	}
+	return wavSeconds(info.Size())
 }
 
 func pcmWAV(alaw []byte) []byte {

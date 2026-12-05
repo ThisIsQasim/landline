@@ -103,12 +103,14 @@ type Phone struct {
 	call       *Call
 	ringFor    time.Duration
 	inRequest  bool
-	registered bool            // the line is registered with the provider
-	regSince   time.Time       // when registered last changed
-	regAt      time.Time       // when to register next
-	line       lineState       // last published to web pages
-	onLine     func(lineState) // called on line state changes
-	watchers   atomic.Int32    // web pages watching the line
+	registered bool                    // the line is registered with the provider
+	regSince   time.Time               // when registered last changed
+	regAt      time.Time               // when to register next
+	line       lineState               // last published to web pages
+	onLine     func(lineState)         // called on line state changes
+	onRing     func(lineState)         // called when an incoming call starts ringing
+	onLogged   func(*Call, callRecord) // called when a call goes into the log
+	watchers   atomic.Int32            // web pages watching the line
 }
 
 func newPhone(user, pass, digestUser string, ringFor time.Duration) (*Phone, error) {

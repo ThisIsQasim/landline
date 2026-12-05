@@ -6,6 +6,7 @@
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
   import { callerName, since } from "./lib/format.js";
   import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
+  import { push, checkPush, setPush, stopPush, clearNotifications } from "./lib/push.svelte.js";
   import IncomingCall from "./IncomingCall.svelte";
   import Messages from "./Messages.svelte";
   import Recents from "./Recents.svelte";
@@ -45,6 +46,7 @@
 
   async function signOut() {
     menuOpen = false;
+    await stopPush().catch(() => {});
     await fetch("/auth/logout", { method: "POST" });
     signedOut();
   }
@@ -82,6 +84,14 @@
     auto: "WebRTC, falling back to the WebSocket.",
     webrtc: "Silent if WebRTC can't connect.",
     websocket: "Always through the web server.",
+  };
+  const pushNote = {
+    on: "Calls and messages on this device.",
+    off: "Get calls and messages on this device.",
+    failed: "Couldn't turn them on. Try again.",
+    blocked: "Blocked. Allow them in the browser's settings.",
+    install: "Add Landline to your Home Screen to get them.",
+    unsupported: "This browser can't show them.",
   };
   const viaLabel = { webrtc: "WebRTC", websocket: "WebSocket" };
   // Whether the WebRTC path goes over the home network or the internet.
@@ -158,7 +168,17 @@
     }
     view = "app";
     watchLine();
-    document.addEventListener("visibilitychange", () => view === "app" && document.visibilityState === "visible" && refreshUnread());
+    checkPush().catch(() => {});
+    clearNotifications().catch(() => {});
+    document.addEventListener("visibilitychange", () => {
+      if (view !== "app" || document.visibilityState !== "visible") return;
+      refreshUnread();
+      clearNotifications().catch(() => {});
+    });
+    // A tapped notification opens its tab here.
+    navigator.serviceWorker?.addEventListener("message", (e) => {
+      if (e.data?.type === "open" && tabs.some((t) => t.id === e.data.tab)) select(e.data.tab);
+    });
     const wanted = location.hash.slice(1);
     select(tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id);
   });
@@ -201,6 +221,23 @@
               <dt>{call.active ? "Call audio" : "Last call"}</dt>
               <dd>{audioLabel}</dd>
             </dl>
+            <div class="notify">
+              <label>
+                <span>Notifications</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={push.state === "on"}
+                  disabled={push.busy || ["blocked", "install", "unsupported"].includes(push.state)}
+                  onchange={async (e) => {
+                    const el = e.currentTarget;
+                    await setPush(el.checked);
+                    el.checked = push.state === "on";
+                  }}
+                />
+              </label>
+              <small>{pushNote[push.state]}</small>
+            </div>
             <fieldset class="seg">
               <legend>Connection</legend>
               <div class="seg-track">

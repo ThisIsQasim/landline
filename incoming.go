@@ -13,8 +13,8 @@ import (
 // or leaving a message.
 
 // browserRing is how long a call rings before the voicemail answers it while
-// a web page is open to answer it; otherwise the voicemail answers after
-// ringFor.
+// a web page is open or a device takes notifications, so someone can answer;
+// otherwise the voicemail answers after ringFor.
 var browserRing = 20 * time.Second
 
 // lineState is what open pages are told about the line: whether it's
@@ -66,11 +66,15 @@ func (p *Phone) setRegistered(ok bool) {
 	p.publish()
 }
 
-// publish tells open pages when the line state changes.
+// publish tells open pages when the line state changes, and devices that
+// take notifications when a call starts ringing.
 func (p *Phone) publish() {
 	s := p.lineNow()
 	if s == p.line {
 		return
+	}
+	if s.State == "ringing" && (p.line.State != "ringing" || p.line.ID != s.ID) && p.onRing != nil {
+		p.onRing(s)
 	}
 	p.line = s
 	if p.onLine != nil {
@@ -80,7 +84,7 @@ func (p *Phone) publish() {
 
 // ringTime is how long an incoming call rings before the voicemail answers.
 func (p *Phone) ringTime() time.Duration {
-	if p.watchers.Load() > 0 {
+	if p.watchers.Load() > 0 || pushDevices.Load() > 0 {
 		return max(p.ringFor, browserRing)
 	}
 	return p.ringFor
