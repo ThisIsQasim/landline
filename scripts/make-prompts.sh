@@ -20,9 +20,9 @@ gen2() { # English, then Urdu
   tts "$TMP/$1.en" "$2" && tts "$TMP/$1.ur" "$3" "$URDU" &&
     cat "$TMP/$1.en" "$TMP/$1.ur" > "$OUT/$1.alaw"
 }
-gen2 greeting "Hello, you have reached this number. Please leave a message after the tone, and press any key when you are done." \
-  "السلام علیکم، آپ نے اس نمبر پر رابطہ کیا ہے۔ براہِ کرم بیپ کے بعد اپنا پیغام ریکارڈ کریں، اور مکمل ہونے پر کوئی بھی بٹن دبائیں۔" &
-gen2 saved "Your message has been saved. Goodbye." "آپ کا پیغام محفوظ کر لیا گیا ہے۔ خدا حافظ۔" &
+gen2 greeting "You have reached this number. Please leave a message after the tone, and press any key when you are done." \
+  "آپ نے اس نمبر پر رابطہ کیا ہے۔ براہِ کرم بِیپ کے بعد اپنا پیغام ریکارڈ کریں، اور مکمل ہونے پر کوئی بھی بٹن دبائیں۔" &
+gen2 saved "Your message has been saved." "آپ کا پیغام محفوظ کر لیا گیا ہے۔" &
 gen pin "Please enter your pin, then press hash." &
 gen wrong-pin "That pin is not correct. Goodbye." &
 gen no-messages "You have no messages. Goodbye." &
