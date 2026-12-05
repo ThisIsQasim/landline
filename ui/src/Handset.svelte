@@ -1,6 +1,5 @@
 <script>
-  // The phone handset, drawn in outline like the other icons; down is the
-  // handset hung up, for ending a call.
+  // The phone handset; down is the handset hung up, for ending a call.
   let { down = false } = $props();
 </script>
 
