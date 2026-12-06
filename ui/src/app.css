@@ -549,7 +549,43 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 .incall .status { font-size: 1.05rem; }
 .sent-keys { min-height: 1.6em; font-size: 1.3rem; letter-spacing: 0.15em; color: var(--muted); }
 .key:disabled { opacity: 0.45; cursor: default; }
-.incall-actions { display: flex; align-items: start; gap: 28px; margin: 8px 0; }
+.incall-actions { display: flex; flex-direction: column; align-items: center; gap: 18px; margin: 8px 0; }
+.action-row { display: flex; align-items: start; gap: 28px; }
+.action-row .action { width: 76px; }
+.action-row .action > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Where the call's sound goes: a list of the speakers, over the buttons. */
+.audio { position: relative; }
+.audio-list {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 5;
+  min-width: 220px;
+  max-width: min(300px, 90vw);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  display: grid;
+}
+.audio-list button {
+  display: grid;
+  grid-template-columns: 24px 1fr 20px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.audio-list button:hover, .audio-list button:focus-visible { background: var(--key); }
+.audio-list svg { width: 22px; height: 22px; fill: currentColor; }
+.audio-list .tick { width: 20px; height: 20px; color: var(--accent); }
+.audio-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .incall-actions .round { width: 60px; height: 60px; }
 .incall.keys { gap: 12px; padding-top: 4px; }
 .incall.keys .incall-head { padding-top: 0; }
@@ -623,6 +659,8 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   .incall-number { font-size: 1.5rem; }
   .fill > .incall { justify-content: flex-start; }
   .fill .incall-actions, .fill .incall.keys .sent-keys { margin-top: 12px; }
+  .incall-actions { flex-direction: row; align-items: start; gap: 28px; }
+  .audio-list { bottom: 0; right: calc(100% + 8px); }
 }
 
 /* The handset: filled, with a stroke to round its corners. */

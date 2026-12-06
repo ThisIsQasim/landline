@@ -4,6 +4,7 @@
   import { formatNumber } from "./lib/format.js";
   import { who, nameOf, dialNumber } from "./lib/contacts.svelte.js";
   import ContactPicker from "./ContactPicker.svelte";
+  import AudioButton from "./AudioButton.svelte";
 
   const keys = [
     ["1", ""], ["2", "ABC"], ["3", "DEF"],
@@ -179,26 +180,29 @@
     {/if}
 
     <div class="incall-actions">
-      <button class="action" class:on={call.muted} aria-pressed={call.muted} onclick={toggleMute}>
-        <span class="action-icon">
-          {#if call.muted}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4 .17V5a3 3 0 0 0-5.98-.36zM4.27 3 3 4.27l6 6V11a3 3 0 0 0 4.18 2.75l1.66 1.66A5.2 5.2 0 0 1 12 16.3 5.3 5.3 0 0 1 6.7 11H5a7 7 0 0 0 6 6.72V21h2v-3.28a6.9 6.9 0 0 0 2.54-.9L19.73 21 21 19.73z"/></svg>
-          {:else}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.72V21h2v-3.28A7 7 0 0 0 19 11z"/></svg>
-          {/if}
-        </span>
-        <span>{call.muted ? "Unmute" : "Mute"}</span>
-      </button>
+      <div class="action-row">
+        <button class="action" class:on={call.muted} aria-pressed={call.muted} onclick={toggleMute}>
+          <span class="action-icon">
+            {#if call.muted}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4 .17V5a3 3 0 0 0-5.98-.36zM4.27 3 3 4.27l6 6V11a3 3 0 0 0 4.18 2.75l1.66 1.66A5.2 5.2 0 0 1 12 16.3 5.3 5.3 0 0 1 6.7 11H5a7 7 0 0 0 6 6.72V21h2v-3.28a6.9 6.9 0 0 0 2.54-.9L19.73 21 21 19.73z"/></svg>
+            {:else}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.72V21h2v-3.28A7 7 0 0 0 19 11z"/></svg>
+            {/if}
+          </span>
+          <span>{call.muted ? "Unmute" : "Mute"}</span>
+        </button>
+        <button class="action" class:on={showKeys} aria-pressed={showKeys} onclick={() => (showKeys = !showKeys)}>
+          <span class="action-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+          </span>
+          <span>Keypad</span>
+        </button>
+        <AudioButton />
+      </div>
       <div class="action">
         {@render hangupButton()}
         <span>End</span>
       </div>
-      <button class="action" class:on={showKeys} aria-pressed={showKeys} onclick={() => (showKeys = !showKeys)}>
-        <span class="action-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
-        </span>
-        <span>Keypad</span>
-      </button>
     </div>
 
   </div>
