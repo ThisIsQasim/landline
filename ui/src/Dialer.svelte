@@ -181,6 +181,13 @@
 
     <div class="incall-actions">
       <div class="action-row">
+        <AudioButton />
+        <button class="action" class:on={showKeys} aria-pressed={showKeys} onclick={() => (showKeys = !showKeys)}>
+          <span class="action-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+          </span>
+          <span>Keypad</span>
+        </button>
         <button class="action" class:on={call.muted} aria-pressed={call.muted} onclick={toggleMute}>
           <span class="action-icon">
             {#if call.muted}
@@ -191,13 +198,6 @@
           </span>
           <span>{call.muted ? "Unmute" : "Mute"}</span>
         </button>
-        <button class="action" class:on={showKeys} aria-pressed={showKeys} onclick={() => (showKeys = !showKeys)}>
-          <span class="action-icon">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
-          </span>
-          <span>Keypad</span>
-        </button>
-        <AudioButton />
       </div>
       <div class="action">
         {@render hangupButton()}

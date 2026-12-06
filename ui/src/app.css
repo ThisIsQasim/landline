@@ -558,7 +558,7 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 .audio-list {
   position: absolute;
   bottom: calc(100% + 8px);
-  right: 0;
+  left: 0;
   z-index: 5;
   width: max-content;
   min-width: 220px;
@@ -664,7 +664,7 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   .fill > .incall { justify-content: flex-start; }
   .fill .incall-actions, .fill .incall.keys .sent-keys { margin-top: 12px; }
   .incall-actions { flex-direction: row; align-items: start; gap: 28px; }
-  .audio-list { bottom: 0; right: calc(100% + 8px); }
+  .audio-list { bottom: 0; }
 }
 
 /* The handset: filled, with a stroke to round its corners. */
