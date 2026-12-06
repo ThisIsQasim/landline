@@ -19,6 +19,7 @@ export const call = $state({
   route: "",             // over WebRTC: the server address in use
   rtt: 0,                // over WebRTC: round trip, ms
   prefer: localStorage.getItem("media") || "auto", // auto, webrtc or websocket
+  note: "",              // a passing state shown in place of the timer: reconnecting
 });
 
 let ws = null;
@@ -44,6 +45,17 @@ let relay = null; // the player
 let out = null; // the node the sound goes to: the relay's, or the speakers
 let rtcSource = null; // WebRTC audio, into the relay
 let playbackNode = null; // the network's audio over the WebSocket
+
+// This browser's own ID, kept across reloads: a call belongs to the browser
+// it was placed or answered on, which alone can rejoin it.
+function deviceId() {
+  let id = localStorage.getItem("device");
+  if (!id) {
+    id = crypto.randomUUID?.() || String(Math.random()).slice(2) + Date.now();
+    localStorage.setItem("device", id);
+  }
+  return id;
+}
 
 function setStatus(text, live = false) {
   call.status = text;
@@ -74,9 +86,10 @@ async function begin(number, command, opening) {
   call.phase = "calling";
   call.muted = false;
   call.keys = "";
+  call.note = "";
   earlyMedia = false;
   ended = false;
-  setStatus("Getting the microphone…");
+  hangingUp = false;
   // Set up while the tap that started the call still counts: Safari wants
   // the speaker chosen during one.
   if (!ctxSink && devices.speaker && "setSinkId" in HTMLMediaElement.prototype) {
@@ -84,7 +97,22 @@ async function begin(number, command, opening) {
     relay.autoplay = true;
     toSpeaker(relay);
   }
-  let capture, playback;
+  if (!(await startAudio())) return;
+  const offer = call.prefer === "websocket" ? "" : await offerRTC();
+  if (ended || !call.active) return;
+  if (call.prefer === "webrtc" && !offer) {
+    cleanup();
+    setStatus("This browser can't use WebRTC");
+    return;
+  }
+  openSocket({ ...command, offer }, opening);
+  keepAwake();
+}
+
+// startAudio opens the microphone and the audio graph the call's sound goes
+// through. On failure it ends the call and says why.
+async function startAudio() {
+  setStatus("Getting the microphone…");
   try {
     stream = await getMic();
     listDevices(); // allowed now, the devices have names
@@ -101,44 +129,41 @@ async function begin(number, command, opening) {
       await toSpeaker(ctx);
     }
     await ctx.audioWorklet.addModule("/audio-worklet.js");
-    capture = new AudioWorkletNode(ctx, "capture");
-    playback = new AudioWorkletNode(ctx, "playback", { outputChannelCount: [1] });
+    captureNode = new AudioWorkletNode(ctx, "capture");
+    playbackNode = new AudioWorkletNode(ctx, "playback", { outputChannelCount: [1] });
     source = ctx.createMediaStreamSource(stream);
-    source.connect(capture);
-    captureNode = capture;
-    playbackNode = playback;
-    playback.connect(out);
+    source.connect(captureNode);
+    playbackNode.connect(out);
+    // To the server over the WebSocket, while the audio isn't over WebRTC.
+    captureNode.port.onmessage = (e) => {
+      if (call.connected && call.via !== "webrtc" && ws?.readyState === WebSocket.OPEN) ws.send(e.data);
+    };
+    return true;
   } catch (e) {
     cleanup();
     setStatus(e && e.name === "NotAllowedError" ? "Microphone access was blocked" : "Couldn't start audio");
-    return;
+    return false;
   }
+}
 
-  const prefer = call.prefer;
-  const offer = prefer === "websocket" ? "" : await offerRTC();
-  if (ended || !call.active) return;
-  if (prefer === "webrtc" && !offer) {
-    cleanup();
-    setStatus("This browser can't use WebRTC");
-    return;
-  }
-
-  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/call");
-  ws.binaryType = "arraybuffer";
-  const sock = ws;
-  capture.port.onmessage = (e) => {
-    if (call.connected && call.via !== "webrtc" && sock.readyState === WebSocket.OPEN) sock.send(e.data);
-  };
+// openSocket connects to the server for the call and sends command: dial,
+// answer, or resume a call the page lost its connection to. A connection
+// that closes during the call is opened again; the call carries on.
+function openSocket(command, opening) {
+  const sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/call");
+  ws = sock;
+  sock.binaryType = "arraybuffer";
   sock.onopen = () => {
-    setStatus(opening);
-    if (prefer !== "webrtc") call.via = call.lastVia = "websocket";
-    sock.send(JSON.stringify({ ...command, offer, media: prefer === "webrtc" ? "webrtc" : "" }));
+    if (opening) setStatus(opening);
+    if (command.type !== "resume" && call.prefer !== "webrtc") call.via = call.lastVia = "websocket";
+    sock.send(JSON.stringify({ ...command, device: deviceId(), media: call.prefer === "webrtc" ? "webrtc" : "" }));
+    sessionStorage.setItem("call", "1");
   };
   sock.onmessage = (e) => {
     if (typeof e.data !== "string") {
       earlyMedia = true;
       stopRingback(); // the network is sending its own tones or voice
-      playback.port.postMessage(e.data, [e.data]);
+      playbackNode?.port.postMessage(e.data, [e.data]);
       return;
     }
     const ev = JSON.parse(e.data);
@@ -151,6 +176,10 @@ async function begin(number, command, opening) {
       call.via = ev.via === "websocket" && call.prefer === "webrtc" ? "" : ev.via;
       call.lastVia = ev.via;
       if (ev.via === "webrtc") watchStats();
+      return;
+    }
+    if (ev.type === "resumed") {
+      resumed(ev.call);
       return;
     }
     if (ev.type !== "state") return;
@@ -169,9 +198,147 @@ async function begin(number, command, opening) {
     if (ev.state === "connected") connected();
     if (ev.state === "ended") finish(ev.detail);
   };
-  sock.onclose = () => finish("Disconnected");
-  keepAwake();
+  sock.onclose = () => {
+    if (ws === sock) reconnect();
+  };
 }
+
+// The server keeps a call going while its page is away, as long as its
+// audio flows or for a minute without; the page tries to come back that long.
+const rejoinFor = 65_000;
+let lostAt = 0; // when the connection was lost, while reconnecting
+let retry = null;
+let hangingUp = false; // End was tapped while the connection was down
+
+// reconnect opens the call's connection again, after a pause that grows
+// with each try.
+function reconnect() {
+  if (!call.active || ended) return;
+  ws = null;
+  if (!lostAt) lostAt = Date.now();
+  if (Date.now() - lostAt > rejoinFor) {
+    finish("Disconnected");
+    return;
+  }
+  note(hangingUp ? "Ending…" : "Reconnecting…");
+  clearTimeout(retry);
+  const tries = Math.round((Date.now() - lostAt) / 1000);
+  retry = setTimeout(resume, Math.min(500 * 2 ** Math.min(tries, 3), 4000));
+}
+
+// resume rejoins the call: over a new WebRTC link if the old one is gone.
+async function resume() {
+  clearTimeout(retry);
+  retry = null;
+  if (!call.active || ended || resuming || (ws && ws.readyState <= WebSocket.OPEN)) return;
+  resuming = true;
+  try {
+    let offer = "";
+    if (call.prefer !== "websocket" && pc?.connectionState !== "connected") {
+      closeRTC();
+      offer = await offerRTC();
+      if (!call.active || ended) return;
+    }
+    openSocket({ type: "resume", offer });
+  } finally {
+    resuming = false;
+  }
+}
+let resuming = false;
+
+// Coming back to the page reconnects at once rather than at the next try.
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (!call.active) return;
+    if (!ws) resume();
+    keepAwake();
+  });
+}
+
+// resumed takes up the call where the server says it is.
+function resumed(c) {
+  lostAt = 0;
+  call.dialed = c.number || call.dialed;
+  if (c.via) call.via = call.lastVia = c.via;
+  if (c.state === "connected" && !call.connected) {
+    connected();
+  }
+  if (c.elapsed !== undefined) started = Date.now() - c.elapsed * 1000;
+  if (c.state === "ringing") {
+    call.phase = "ringing";
+    setStatus("Ringing…");
+  } else if (c.state === "calling") {
+    setStatus("Calling…");
+  }
+  note("");
+  if (hangingUp) ws.send(JSON.stringify({ type: "hangup" }));
+  else if (ctx?.state === "suspended") needTap();
+}
+
+// A page that rejoins a call by itself, without a tap, may not be let play
+// sound until there is one.
+function needTap() {
+  note("Tap to hear the call");
+  const wake = () => {
+    document.removeEventListener("pointerdown", wake, true);
+    ctx?.resume().catch(() => {});
+    relay?.play().catch(() => {});
+    remote?.play().catch(() => {});
+    note("");
+  };
+  document.addEventListener("pointerdown", wake, true);
+}
+
+// note shows a passing state in place of the call's timer; "" clears it.
+function note(text) {
+  call.note = text;
+  if (text) setStatus(text);
+  else if (call.connected) setStatus(duration((Date.now() - started) / 1000), true);
+}
+
+// rejoinCall takes up a call this browser has going without a page: one this
+// page had before it was reloaded, or the app had before it was closed.
+export async function rejoinCall() {
+  if (call.active || rejoining) return;
+  rejoining = true;
+  try {
+    const res = await fetch("/api/call/current?device=" + encodeURIComponent(deviceId()));
+    if (res.status !== 200 || call.active) return;
+    const c = await res.json();
+    // A page attached elsewhere is another window of this browser, unless
+    // this tab had the call before it was reloaded.
+    if (c.attached && !sessionStorage.getItem("call")) return;
+    call.active = true;
+    call.connected = false;
+    call.elapsed = 0;
+    call.dialed = c.number || "";
+    call.phase = "calling";
+    call.muted = false;
+    call.keys = "";
+    call.note = "";
+    earlyMedia = true; // whatever it was ringing with plays on
+    ended = false;
+    hangingUp = false;
+    if (!ctxSink && devices.speaker && "setSinkId" in HTMLMediaElement.prototype) {
+      relay = new Audio();
+      relay.autoplay = true;
+      toSpeaker(relay);
+    }
+    if (!(await startAudio())) return;
+    note("Reconnecting…");
+    const offer = call.prefer === "websocket" ? "" : await offerRTC();
+    if (ended || !call.active) return;
+    lostAt = Date.now();
+    openSocket({ type: "resume", offer });
+    keepAwake();
+  } catch {
+    // no call to rejoin, or the server's out of reach: the line says so
+  } finally {
+    rejoining = false;
+  }
+}
+let rejoining = false;
 
 // offerRTC starts a WebRTC connection for the call's audio and returns its
 // offer, or "" when the browser can't. The server answers over the WebSocket
@@ -263,17 +430,31 @@ function connected() {
   call.connected = true;
   call.phase = "connected";
   started = Date.now();
-  setStatus("0:00", true);
+  setStatus(call.note || "0:00", !call.note);
+  clearInterval(timer);
   timer = setInterval(() => {
     call.elapsed = (Date.now() - started) / 1000;
-    setStatus(duration(call.elapsed), true);
+    setStatus(call.note || duration(call.elapsed), !call.note);
   }, 1000);
 }
 
 export function hangup() {
   if (!call.active) return;
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "hangup" }));
-  else finish("hung up");
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "hangup" }));
+    return;
+  }
+  // Not connected yet: there's no call on the server to end.
+  if (!lostAt) {
+    finish("hung up");
+    return;
+  }
+  // Reconnecting: end it on the server once back. Out of reach, the server
+  // ends it itself a minute after its audio stops.
+  hangingUp = true;
+  note("Ending…");
+  resume();
+  setTimeout(() => hangingUp && finish("hung up"), 5000);
 }
 
 export function sendKey(d) {
@@ -301,6 +482,12 @@ function finish(detail) {
 
 function cleanup() {
   stopRingback();
+  clearTimeout(retry);
+  retry = null;
+  lostAt = 0;
+  hangingUp = false;
+  call.note = "";
+  sessionStorage.removeItem("call");
   closeRTC();
   call.via = "";
   call.route = "";

@@ -59,6 +59,9 @@ type webServer struct {
 	lineMu   sync.Mutex
 	line     lineState               // the latest, for pages that open later
 	lineSubs map[string]*lineWatcher // open pages, by stream ID
+
+	liveMu sync.Mutex
+	live   *liveCall // the call placed or answered from a page, while it lasts
 }
 
 func startWeb(p *Phone) *http.Server {
@@ -127,6 +130,7 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /contacts/link", ws.linkStart)
 	mux.HandleFunc("POST /contacts/link", ws.auth(ws.sameOrigin(ws.linkApprove)))
 	mux.HandleFunc("GET /api/call", ws.auth(ws.call))
+	mux.HandleFunc("GET /api/call/current", ws.auth(ws.currentCall))
 	mux.HandleFunc("GET /api/line", ws.auth(ws.watchLine))
 	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
 	mux.HandleFunc("POST /api/line/register", ws.auth(ws.sameOrigin(ws.reregister)))
@@ -428,11 +432,13 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 // otherwise over the WebSocket as 16-bit little-endian PCM at 8 kHz in 20 ms
 // frames.
 type Bridge struct {
-	in      chan []byte // A-law from the browser, to send
-	out     chan []byte // PCM to the browser, over the WebSocket
-	gone    atomic.Bool // the browser has left
-	rtc     atomic.Pointer[rtcLink]
-	onlyRTC atomic.Bool // the browser asked for WebRTC only: no WebSocket audio
+	in       chan []byte  // A-law from the browser, to send
+	out      chan []byte  // PCM to the browser, over the WebSocket
+	attached atomic.Bool  // a page is attached to the call
+	lostAt   atomic.Int64 // since when nothing has connected the call to a browser, Unix ns
+	gaveUp   atomic.Bool
+	rtc      atomic.Pointer[rtcLink]
+	onlyRTC  atomic.Bool // the browser asked for WebRTC only: no WebSocket audio
 }
 
 func newBridge() *Bridge {
@@ -500,163 +506,24 @@ func (b *Bridge) audio(p []byte) {
 	}
 }
 
-func (b *Bridge) key(byte)       {}
-func (b *Bridge) close()         {}
-func (b *Bridge) Finished() bool { return b.gone.Load() }
+func (b *Bridge) key(byte) {}
+func (b *Bridge) close()   {}
 
-type callCommand struct {
-	Type   string `json:"type"` // dial, answer, hangup, key
-	Number string `json:"number"`
-	Key    string `json:"key"`
-	Offer  string `json:"offer"` // with dial or answer: the browser's WebRTC offer
-	Media  string `json:"media"` // "webrtc": never fall back to the WebSocket
-}
-
-// call runs one browser call over a WebSocket: JSON commands and events as
-// text messages, audio as binary messages.
-func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
-	if r.Header.Get("Origin") != ws.origin {
-		http.Error(w, "bad origin", http.StatusForbidden)
-		return
+// Finished says the call should end: nothing has connected it to a browser,
+// no page and no WebRTC audio, for rejoinWithin.
+func (b *Bridge) Finished() bool {
+	if b.attached.Load() || b.viaRTC() {
+		b.lostAt.Store(0)
+		return false
 	}
-	conn, err := wsUpgrade(w, r)
-	if err != nil {
-		return
+	now := time.Now().UnixNano()
+	if b.lostAt.CompareAndSwap(0, now) || time.Duration(now-b.lostAt.Load()) < rejoinWithin {
+		return false
 	}
-	defer conn.Close()
-
-	bridge := newBridge()
-	events := make(chan string, 16)
-	send := func(v map[string]string) {
-		b, _ := json.Marshal(v)
-		select {
-		case events <- string(b):
-		default:
-		}
+	if !b.gaveUp.Swap(true) {
+		log.Printf("web: no page or audio came back to the call for %.0fs", rejoinWithin.Seconds())
 	}
-	notify := func(state, detail string) { send(map[string]string{"type": "state", "state": state, "detail": detail}) }
-
-	// connectRTC sets up WebRTC audio for the call, if the browser offered it.
-	connectRTC := func(offer string) {
-		if offer == "" || ws.rtc == nil || bridge.rtc.Load() != nil {
-			return
-		}
-		answer, link, err := ws.rtc.connect(offer, bridge, func(up bool) {
-			via := "websocket"
-			if up {
-				via = "webrtc"
-			}
-			log.Printf("web: %s's call audio is going over %s", s.Name, via)
-			send(map[string]string{"type": "media", "via": via})
-		})
-		if err != nil {
-			log.Printf("web: WebRTC for %s: %v", s.Name, err)
-			return
-		}
-		bridge.rtc.Store(link)
-		send(map[string]string{"type": "rtc", "sdp": answer})
-	}
-	defer func() {
-		if l := bridge.rtc.Load(); l != nil {
-			l.close()
-		}
-	}()
-
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { // writer
-		defer wg.Done()
-		for {
-			select {
-			case <-done:
-				return
-			case e := <-events:
-				if conn.WriteText(e) != nil {
-					return
-				}
-			case pcm := <-bridge.out:
-				if conn.WriteBinary(pcm) != nil {
-					return
-				}
-			}
-		}
-	}()
-
-	var call *Call
-	for {
-		op, data, err := conn.Read()
-		if err != nil {
-			break
-		}
-		if op == wsBinary {
-			if call != nil && len(data) == 2*chunkSize {
-				bridge.push(data)
-			}
-			continue
-		}
-		var cmd callCommand
-		if json.Unmarshal(data, &cmd) != nil {
-			continue
-		}
-		switch cmd.Type {
-		case "dial":
-			if call != nil {
-				continue
-			}
-			bridge.onlyRTC.Store(cmd.Media == "webrtc")
-			connectRTC(cmd.Offer)
-			var dialErr error
-			ws.phone.do(func() {
-				if call, dialErr = ws.phone.dial(cmd.Number, bridge, notify); call != nil {
-					call.user = s.Name
-				}
-			})
-			if dialErr != nil {
-				send(map[string]string{"type": "state", "state": "ended", "detail": dialErr.Error()})
-				continue
-			}
-			log.Printf("web: %s is calling %s", s.Name, cmd.Number)
-		case "answer":
-			if call != nil {
-				continue
-			}
-			bridge.onlyRTC.Store(cmd.Media == "webrtc")
-			connectRTC(cmd.Offer)
-			var err error
-			ws.phone.do(func() { call, err = ws.phone.pickUp(bridge, notify, s.Name) })
-			if err != nil {
-				send(map[string]string{"type": "state", "state": "ended", "detail": err.Error()})
-			}
-		case "hangup":
-			ws.hangup(call)
-		case "key":
-			if len(cmd.Key) == 1 && call != nil {
-				k := cmd.Key[0]
-				ws.phone.do(func() {
-					if ws.phone.call == call && call.media != nil {
-						call.media.SendKey(k)
-					}
-				})
-			}
-		}
-	}
-	bridge.gone.Store(true)
-	ws.hangup(call)
-	close(done)
-	wg.Wait()
-}
-
-// hangup ends call if it's still the phone's current call.
-func (ws *webServer) hangup(call *Call) {
-	if call == nil {
-		return
-	}
-	ws.phone.do(func() {
-		if ws.phone.call == call && call.state != "ended" {
-			ws.phone.hangup()
-		}
-	})
+	return true
 }
 
 // ---- the line -------------------------------------------------------------

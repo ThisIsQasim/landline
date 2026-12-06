@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { registerSW } from "virtual:pwa-register";
   import { getJSON, SignedOut } from "./lib/api.js";
-  import { call, answerCall, preferMedia, useMic, useSpeaker } from "./lib/call.svelte.js";
+  import { call, answerCall, rejoinCall, preferMedia, useMic, useSpeaker } from "./lib/call.svelte.js";
   import { devices, canPickSpeaker, listDevices, nameDevices } from "./lib/devices.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
   import { since } from "./lib/format.js";
@@ -252,6 +252,8 @@
     }
     view = "app";
     watchLine();
+    // A call this browser had before the page reloaded carries on here.
+    rejoinCall().then(() => call.active && select("dialer"));
     checkPush().catch(() => {});
     loadContacts().catch(() => {});
     clearNotifications().catch(() => {});
