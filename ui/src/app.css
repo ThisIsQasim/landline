@@ -560,14 +560,18 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   bottom: calc(100% + 8px);
   right: 0;
   z-index: 5;
+  width: max-content;
   min-width: 220px;
-  max-width: min(300px, 90vw);
+  max-width: min(300px, calc(100vw - 24px));
   padding: 6px;
   border-radius: 14px;
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
   display: grid;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .audio-list button {
   display: grid;

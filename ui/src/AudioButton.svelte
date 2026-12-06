@@ -8,7 +8,7 @@
   function kind(d) {
     const l = d?.label || "";
     if (/receiver|earpiece/i.test(l)) return "receiver";
-    if (/bluetooth|airpods|buds|beats|headset|hands-free/i.test(l)) return "bluetooth";
+    if (/bluetooth|airpods|buds|beats|hands-free/i.test(l)) return "bluetooth";
     if (/speaker/i.test(l)) return "speaker";
     return "other";
   }
@@ -27,6 +27,13 @@
 
   let open = $state(false);
   let box;
+  let list = $state();
+
+  // The list grows up from its bottom edge: no taller than the room above it,
+  // scrolling past that.
+  $effect(() => {
+    if (list) list.style.maxHeight = Math.max(120, list.getBoundingClientRect().bottom - 8) + "px";
+  });
 
   function tap() {
     if (flips) useSpeaker(now === "receiver" ? speaker.id : receiver.id);
@@ -76,7 +83,7 @@
       <span>{label}</span>
     </button>
     {#if open}
-      <div class="audio-list" role="menu">
+      <div class="audio-list" role="menu" bind:this={list}>
         {#each devices.speakers as d (d.id)}
           <button role="menuitemradio" aria-checked={d.id === id} onclick={() => choose(d)}>
             <span class="audio-kind">{@render icon(kind(d))}</span>
