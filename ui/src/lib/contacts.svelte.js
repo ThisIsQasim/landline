@@ -132,10 +132,49 @@ export function dialNumber(s) {
 // Letters without their accents, for searching names.
 const plain = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-// rankContacts gives the contacts a search matches, best first. A name that
-// starts with what was typed beats one with a later word starting with it,
-// which beats one that only contains it, then the company matching, then the
-// number's label; digits match numbers the same way.
+// scorer gives how well a contact matches a search, already plain and
+// trimmed: 0 is best, -1 is no match. A name that starts with what was typed
+// beats one with a later word starting with it, which beats one that only
+// contains it, then the company matching, then the number's label; digits
+// match numbers the same way.
+function scorer(q) {
+  const digits = q.replace(/[\s()+-]/g, "");
+  if (/^\d+$/.test(digits)) {
+    const d = digits.replace(/^0+/, "");
+    return (c) => (c.key.startsWith(d) || c.number.startsWith(digits) ? 0 : c.key.includes(d) || c.number.includes(digits) ? 1 : -1);
+  }
+  const words = q.split(/\s+/);
+  const byWords = (s, split) => s.startsWith(q) || words.every((w) => s.split(split).some((p) => p.startsWith(w)));
+  return (c) => {
+    const full = plain(c.name);
+    if (full.startsWith(q)) return 0;
+    if (words.every((w) => full.split(/[\s\-.,()'"]+/).some((p) => p.startsWith(w)))) return 1;
+    if (full.includes(q)) return 2;
+    // The company: below anyone whose own name matches.
+    const org = plain(c.org);
+    if (org && byWords(org, /[\s\-.,()'"]+/)) return 3;
+    // Then the number's label: "work", "home".
+    const label = plain(c.label);
+    if (label && byWords(label, /\s+/)) return 4;
+    return -1;
+  };
+}
+
+// matchesSearch says whether a search matches a call or message's number:
+// the contact saved for it, by the same rules as the contact search, or the
+// number's digits; names, such as who took a call, match by their words.
+export function matchesSearch(query, number, names = []) {
+  const q = plain(query.trim());
+  if (!q) return true;
+  const key = numberKey(number);
+  const c = contactOf(number) || { name: "", org: "", label: "", key, number: String(number || "") };
+  if (scorer(q)(c) >= 0) return true;
+  const words = q.split(/\s+/);
+  return names.some((n) => n && words.every((w) => plain(n).split(/\s+/).some((p) => p.startsWith(w))));
+}
+
+// rankContacts gives the contacts a search matches, best first, as scorer
+// ranks them.
 // Among equals, and with nothing typed, the people in recent calls come
 // first, latest first, then everyone by name. recent is number keys, latest
 // first.
@@ -146,28 +185,7 @@ export function rankContacts(query, recent = []) {
     a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   const q = plain(query.trim());
   if (!q) return [...contacts.list].sort(latest);
-  let score;
-  const digits = q.replace(/[\s()+-]/g, "");
-  if (/^\d+$/.test(digits)) {
-    const d = digits.replace(/^0+/, "");
-    score = (c) => (c.key.startsWith(d) || c.number.startsWith(digits) ? 0 : c.key.includes(d) || c.number.includes(digits) ? 1 : -1);
-  } else {
-    const words = q.split(/\s+/);
-    score = (c) => {
-      const full = plain(c.name);
-      if (full.startsWith(q)) return 0;
-      const parts = full.split(/[\s\-.,()'"]+/);
-      if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 1;
-      if (full.includes(q)) return 2;
-      // The company: below anyone whose own name matches.
-      const org = plain(c.org);
-      if (org && (org.startsWith(q) || words.every((w) => org.split(/[\s\-.,()'"]+/).some((p) => p.startsWith(w))))) return 3;
-      // Then the number's label: "work", "home".
-      const label = plain(c.label);
-      if (label && (label.startsWith(q) || words.every((w) => label.split(/\s+/).some((p) => p.startsWith(w))))) return 4;
-      return -1;
-    };
-  }
+  const score = scorer(q);
   const scored = [];
   for (const c of contacts.list) {
     const s = score(c);

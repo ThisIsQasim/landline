@@ -4,7 +4,8 @@
   import { line } from "./lib/line.svelte.js";
   import { post, refreshUnread } from "./lib/unread.svelte.js";
   import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
-  import { who, contactOf } from "./lib/contacts.svelte.js";
+  import { who, contactOf, matchesSearch } from "./lib/contacts.svelte.js";
+  import Search from "./Search.svelte";
   import Business from "./Business.svelte";
   import CopyButton from "./CopyButton.svelte";
   import Handset from "./Handset.svelte";
@@ -30,6 +31,25 @@
   let paused = $state(true);
   let progress = $state(0);
   let player;
+
+  // The search and the filters on: a message shows when it matches them all.
+  let query = $state("");
+  let on = $state([]);
+  const filters = [
+    { id: "unheard", label: "Unheard" },
+    { id: "known", label: "Known" },
+    { id: "unknown", label: "Unknown" },
+    { id: "business", label: "Corporates" },
+  ];
+  const clashes = { known: ["unknown"], unknown: ["known", "business"], business: ["unknown"] };
+  const tests = {
+    unheard: (m) => !m.heard,
+    known: (m) => !!contactOf(m.caller),
+    unknown: (m) => !contactOf(m.caller),
+    business: (m) => !!contactOf(m.caller)?.business,
+  };
+  const filtering = $derived(!!query.trim() || on.length > 0);
+  const shown = $derived((list || []).filter((m) => on.every((f) => tests[f](m)) && matchesSearch(query, m.caller)));
 
   async function load() {
     try {
@@ -153,8 +173,12 @@
 {:else if list && list.length === 0}
   <p class="empty">No messages yet.</p>
 {:else if list}
+  <Search bind:query bind:on {filters} {clashes} label="Search messages">
+  {#if filtering && !shown.length}
+    <p class="empty">No messages match.</p>
+  {/if}
   <ul class="list">
-    {#each list as m (m.id)}
+    {#each shown as m (m.id)}
       {@const current = playingId === m.id}
       {@const saved = contactOf(m.caller)}
       {@const unsaved = !saved && dialable.test(m.caller)}
@@ -218,4 +242,5 @@
       </li>
     {/each}
   </ul>
+  </Search>
 {/if}

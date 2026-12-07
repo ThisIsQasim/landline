@@ -2,11 +2,12 @@
   import Handset from "./Handset.svelte";
   import Business from "./Business.svelte";
   import CopyButton from "./CopyButton.svelte";
+  import Search from "./Search.svelte";
   import { onMount, untrack } from "svelte";
   import { getJSON, SignedOut } from "./lib/api.js";
   import { line } from "./lib/line.svelte.js";
   import { post, refreshUnread } from "./lib/unread.svelte.js";
-  import { who, contactOf, numbersOf } from "./lib/contacts.svelte.js";
+  import { who, contactOf, numbersOf, matchesSearch } from "./lib/contacts.svelte.js";
   import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
 
   let { onCallBack, onSignedOut, me = "" } = $props();
@@ -137,12 +138,51 @@
 
   const missed = (c) => c.result === "missed";
 
+  // The search and the filters on: a call shows when it matches them all.
+  let query = $state("");
+  let on = $state([]);
+  const filters = [
+    { id: "missed", label: "Missed" },
+    { id: "voicemail", label: "Voicemail" },
+    { id: "recorded", label: "Recorded" },
+    { id: "in", label: "Incoming" },
+    { id: "out", label: "Outgoing" },
+    { id: "mine", label: "Mine" },
+    { id: "known", label: "Known" },
+    { id: "unknown", label: "Unknown" },
+    { id: "business", label: "Corporates" },
+  ];
+  // Missed calls and messages have no one of ours on them, and come in.
+  const clashes = {
+    missed: ["voicemail", "out", "mine"],
+    voicemail: ["missed", "out", "mine"],
+    in: ["out"],
+    out: ["in", "missed", "voicemail"],
+    mine: ["missed", "voicemail"],
+    known: ["unknown"],
+    unknown: ["known", "business"],
+    business: ["unknown"],
+  };
+  const tests = {
+    missed,
+    voicemail: (c) => c.result === "message",
+    recorded: (c) => !!c.recordings?.length,
+    in: (c) => c.direction === "in",
+    out: (c) => c.direction === "out",
+    mine: (c) => !!me && c.user === me,
+    known: (c) => !!contactOf(c.number),
+    unknown: (c) => !contactOf(c.number),
+    business: (c) => !!contactOf(c.number)?.business,
+  };
+  const filtering = $derived(!!query.trim() || on.length > 0);
+  const shown = $derived(filtering ? (list || []).filter((c) => on.every((f) => tests[f](c)) && matchesSearch(query, c.number, [c.user])) : list || []);
+
   // The calls by day, and within a day, calls one after another with the
   // same number, direction and missedness make one row, unless recorded. A
   // group's id is its oldest call's, which stays put as newer calls arrive.
   const byDay = $derived.by(() => {
     const out = [];
-    for (const c of list || []) {
+    for (const c of shown) {
       const d = new Date(c.time);
       let day = out[out.length - 1];
       if (!day || day.key !== d.toDateString()) out.push((day = { key: d.toDateString(), label: dayLabel(d), groups: [] }));
@@ -252,6 +292,10 @@
 {:else if list && list.length === 0}
   <p class="empty">No calls yet.</p>
 {:else if list}
+  <Search bind:query bind:on {filters} {clashes} label="Search calls">
+  {#if filtering && !shown.length && !more}
+    <p class="empty">No calls match.</p>
+  {/if}
   <ul class="list recents">
     {#each byDay as day (day.key)}
       <li class="day">{day.label}</li>
@@ -351,8 +395,9 @@
         <span>Couldn't load older calls.</span>
         <button class="link" onclick={loadMore}>Try again</button>
       {:else}
-        <span>Loading older calls…</span>
+        <span>{filtering ? "Searching older calls…" : "Loading older calls…"}</span>
       {/if}
     </div>
   {/if}
+  </Search>
 {/if}
