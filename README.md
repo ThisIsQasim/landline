@@ -66,14 +66,19 @@ Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run
 
 ## Build
 
+The web app is built into `web/` and embedded in the binary, so rebuild it after changing `ui/`:
+
 ```
+(cd ui && npm ci && npm run build)
 go test ./...
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o landline .
+CGO_ENABLED=0 go build -o landline .
 ```
 
 ## Deploy
 
-The binary is self-contained, with the web app built in.
+Images for amd64 and arm64 are published to `ghcr.io/thisisqasim/landline`: `latest` from main, and a version tag for each `v*` release. Mount a volume at `/data` for prompts, messages and the call log. The container needs the SIP, audio and WebRTC ports reachable on the addresses in its settings, so host networking suits it best.
+
+The binary is self-contained, so it also runs without the image.
 
 ## Prompts
 
@@ -83,3 +88,7 @@ Prompts are raw G.711 A-law, 8 kHz mono, read fresh on every call: `greeting`, `
 sudo docker run --rm -i python:3.12-slim sh -s -- "Your message." \
   < scripts/make-greeting.sh > greeting.alaw
 ```
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE).

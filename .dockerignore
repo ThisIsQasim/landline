@@ -1,0 +1,8 @@
+.git
+.github
+ui/node_modules
+*.alaw
+*.log
+prompts/
+messages/
+/landline
