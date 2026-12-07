@@ -806,24 +806,6 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
 .recent .player .delete:disabled { opacity: 0.4; cursor: default; }
 .recent .player .delete svg { width: 18px; height: 18px; fill: currentColor; }
 .recent .player .from-at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
-/* A recorded call, closed: a play button under the time, which opens it. */
-.recent.recorded .when { grid-column: 2; }
-.recent .rowplay {
-  grid-column: 3;
-  grid-row: 2;
-  justify-self: end;
-  width: 28px;
-  height: 28px;
-  margin: -4px 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--key);
-  color: var(--text);
-  display: grid;
-  place-items: center;
-}
-.recent .rowplay svg { width: 14px; height: 14px; fill: currentColor; }
-.recent.recorded.open .when { grid-column: 2 / span 2; }
 
 /* Seek bars: a thin track filled up to a small dot. --p is how far along. */
 .scrub { -webkit-appearance: none; appearance: none; height: 24px; margin: 0; background: transparent; cursor: pointer; }
@@ -839,10 +821,6 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
 .scrub:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 /* An opened message counts down instead. */
 .message.open .length { display: none; }
-/* With no number to call back, the play button takes the call button's place. */
-.recent.recorded.nocall .when { grid-column: 2 / span 2; }
-.recent.nocall .rowplay { grid-column: 4; grid-row: 1 / span 2; justify-self: stretch; width: 40px; height: 40px; margin: 0; }
-.recent.nocall .rowplay svg { width: 18px; height: 18px; }
 /* An opened message: copy and call by an unsaved number, delete by the seek bar. */
 .message.open .caller { grid-column: 2 / 5; }
 .caller .ring { display: inline-grid; vertical-align: middle; margin: -6px 0; }
@@ -865,3 +843,6 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
 }
 .message .callback svg { width: 20px; height: 20px; fill: currentColor; }
 .message.open .caller { grid-column: 2 / 4; }
+/* A recorded call, closed: a small play before its length, which opens it. */
+.recent .durplay { display: inline; padding: 8px 0; margin: -8px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.recent .durplay svg { width: 0.5em; height: 0.62em; margin-right: 0.3em; fill: var(--text); }

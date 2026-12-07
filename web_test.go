@@ -272,7 +272,7 @@ func TestUIDemo(t *testing.T) {
 		{Direction: "in", Number: "+923450006543", Result: "message", Seconds: 12},
 		{Direction: "out", Number: "03000000123", Result: "answered", Seconds: 135, User: "Sam"},
 		{Direction: "in", Number: "+924200003512", Result: "message", Seconds: 70},
-		{Direction: "out", Number: "0510001234", Result: "not answered", Detail: "busy", User: "Sam"},
+		{Direction: "out", Number: "0510001234", Result: "not answered", Detail: "busy", User: "Pat"},
 		{Direction: "in", Number: "anonymous", Result: "missed"},
 		{Direction: "in", Number: "anonymous", Result: "message", Seconds: 17},
 		{Direction: "in", Number: "+923000000123", Result: "message", Seconds: 32},
@@ -303,9 +303,19 @@ func TestUIDemo(t *testing.T) {
 	if d, err := callDB(); err == nil {
 		insertCall(d, rec)
 	}
+	// And one from a hidden number, which can't be called back.
+	anon := callRecord{Direction: "in", Number: "anonymous", Result: "answered", Seconds: 48, User: "Sam", Time: time.Now().Add(-80 * time.Minute).Format(time.RFC3339)}
+	anonName := time.Now().Add(-80*time.Minute).Format("20060102-150405") + "-anonymous.wav"
+	if err := os.WriteFile(filepath.Join(recordingsDir, anonName), alawWAV(make([]byte, 20*8000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	anon.Recordings = []recording{{Name: anonName, At: 5}}
+	if d, err := callDB(); err == nil {
+		insertCall(d, anon)
+	}
 	// Calls one after another from one number, which Recents shows as one row.
 	for _, c := range []callRecord{
-		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 31, User: "Sam", Time: time.Now().Add(-40 * time.Minute).Format(time.RFC3339)},
+		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 31, User: "Pat", Time: time.Now().Add(-40 * time.Minute).Format(time.RFC3339)},
 		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 30, User: "Sam", Time: time.Now().Add(-30 * time.Minute).Format(time.RFC3339)},
 		{Direction: "in", Number: "+924200009920", Result: "missed", Time: time.Now().Add(-20 * time.Minute).Format(time.RFC3339)},
 		{Direction: "in", Number: "+924200009920", Result: "missed", Time: time.Now().Add(-10 * time.Minute).Format(time.RFC3339)},

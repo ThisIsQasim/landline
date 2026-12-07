@@ -428,7 +428,7 @@
   <main class="columns">
     <section class="col" aria-labelledby="col-recents">
       <h2 id="col-recents" class="col-title">Recents{#if counts.recents}<span class="count">{badge(counts.recents)}<span class="sr-only"> missed</span></span>{/if}</h2>
-      <Recents onCallBack={callBack} onSignedOut={signedOut} />
+      <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} />
     </section>
     <section class="col fill" aria-labelledby="col-call">
       <h2 id="col-call" class="col-title">Call</h2>
@@ -459,7 +459,7 @@
       {:else if tab === "messages"}
         <Messages onCallBack={callBack} onSignedOut={signedOut} />
       {:else if tab === "recents"}
-        <Recents onCallBack={callBack} onSignedOut={signedOut} />
+        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} />
       {:else if tab === "dialer"}
         <Dialer />
       {/if}

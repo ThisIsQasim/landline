@@ -9,7 +9,7 @@
   import { who, contactOf, numbersOf } from "./lib/contacts.svelte.js";
   import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
 
-  let { onCallBack, onSignedOut } = $props();
+  let { onCallBack, onSignedOut, me = "" } = $props();
 
   let list = $state(null);
   let failed = $state(false);
@@ -24,16 +24,18 @@
     "not answered": "Not answered",
   };
 
-  function parts(c) {
+  // parts says what happened on a call; a closed row (short) leaves out who
+  // took it when that was the person signed in.
+  function parts(c, short = false) {
     const key = c.result === "answered" && c.direction === "in" ? "answered in" : c.result;
     const p = [results[key] || c.result];
     if (c.seconds > 0) p.push(duration(c.seconds));
     if (c.detail) p.push(c.detail);
-    if (c.user) p.push(c.user);
+    if (c.user && !(short && c.user === me)) p.push(c.user);
     return p;
   }
 
-  const summary = (c) => parts(c).join(" · ");
+  const summary = (c, short) => parts(c, short).join(" · ");
 
   // What an earlier call in a row had that the row's own call didn't: its
   // length, say, or who made it.
@@ -264,8 +266,6 @@
         class:new={g.calls.some((x) => x.new)}
         class:open={open === g.id}
         class:static={!opens}
-        class:recorded={!!c.recordings?.length}
-        class:nocall={!dialable.test(c.number)}
         aria-expanded={opens ? open === g.id : undefined}
         onclick={() => opens && toggle(g)}
         onkeydown={(e) => opens && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(g))}
@@ -274,12 +274,7 @@
         <div class="dir" title={c.direction === "in" ? "Incoming" : "Outgoing"}>{@render arrow(c)}</div>
         <div class="caller">{#if g.calls.some((x) => x.new)}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if saved?.business}<Business />{/if}{#if g.calls.length > 1}<span class="times">{" (" + g.calls.length + ")"}</span>{/if}{#if open === g.id && !saved && dialable.test(c.number)}<CopyButton number={c.number} />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
         <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{timeOf(new Date(c.time))}</time>
-        <div class="when">{summary(c)}</div>
-        {#if c.recordings?.length && open !== g.id}
-          <button class="rowplay" aria-label={"Play the recording of the call with " + who(c.number)} onclick={(e) => (e.stopPropagation(), listen(g, c))}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-          </button>
-        {/if}
+        <div class="when">{#if c.recordings?.length && c.seconds > 0 && open !== g.id}{@const [first, , ...rest] = parts(c, true)}{first + " · "}<button class="durplay" aria-label={"Play the recording of the call with " + who(c.number)} onclick={(e) => (e.stopPropagation(), listen(g, c))}><svg viewBox="8 5 11 14" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>{duration(c.seconds)}</button>{rest.map((p) => " · " + p).join("")}{:else}{summary(c, open !== g.id)}{/if}</div>
         {#if dialable.test(c.number)}
           <button class="callback" aria-label={"Call " + who(c.number)} onclick={(e) => (e.stopPropagation(), onCallBack(c.number))}>
             <Handset />
