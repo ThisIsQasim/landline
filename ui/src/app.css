@@ -303,8 +303,8 @@ main.has-tabs { padding-bottom: calc(var(--dock, calc(82px + env(safe-area-inset
   height: 44px;
   border-radius: 50%;
   border: 0;
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--key);
+  color: var(--text);
   display: grid;
   place-items: center;
 }
@@ -334,7 +334,7 @@ main.has-tabs { padding-bottom: calc(var(--dock, calc(82px + env(safe-area-inset
 .message .delete:hover { background: var(--key); color: var(--red); }
 .message .delete:disabled { opacity: 0.4; cursor: default; }
 .message .delete svg { width: 20px; height: 20px; fill: currentColor; }
-.message .progress > div { height: 100%; width: 0; background: var(--accent); }
+.message .progress > div { height: 100%; width: 0; background: var(--text); }
 .message { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .message .org { font-weight: 400; color: var(--muted); }
 .message.open .caller { white-space: normal; }
@@ -343,7 +343,7 @@ main.has-tabs { padding-bottom: calc(var(--dock, calc(82px + env(safe-area-inset
 /* An opened message: a bar to seek in it, and the number it came from. */
 .message .details { grid-column: 2 / 5; display: grid; gap: 4px; padding-top: 6px; }
 .message .seek { display: flex; align-items: center; gap: 10px; }
-.message .seek input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.message .seek input { flex: 1; min-width: 0; }
 .message .seek .at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; min-width: 3ch; }
 .message .from { display: flex; align-items: center; gap: 10px; }
 .message .from .label { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
@@ -612,7 +612,7 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   .incall.keys .keypad { gap: 8px; }
   .incall.keys { gap: 8px; }
   .incall.keys .incall-actions { gap: 10px; }
-  .incall.keys .incall-actions .round { width: 52px; height: 52px; }
+  .incall.keys .incall-actions .round, .incall.keys .end-row .action-icon { width: 52px; height: 52px; }
 }
 /* A short phone (an SE): a slimmer tab bar, flatter keys and
    smaller buttons. */
@@ -630,10 +630,13 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   .incall-number { font-size: 1.5rem; }
   .incall, .incall.keys { gap: 8px; }
   .incall-actions, .incall.keys .incall-actions { gap: 8px; }
-  .incall-actions .round, .incall.keys .incall-actions .round { width: 50px; height: 50px; }
+  .incall-actions .round, .incall.keys .incall-actions .round, .end-row .action-icon, .incall.keys .end-row .action-icon { width: 50px; height: 50px; }
   .incoming .round { width: 64px; height: 64px; }
 }
-.end-row { display: contents; }
+/* End under the middle button, with Record to its left. */
+.end-row { display: grid; grid-template-columns: repeat(3, 76px); column-gap: 28px; align-items: start; }
+.end-row .record { grid-column: 1; }
+.end-row .end { grid-column: 2; }
 .hide-keys { display: none; }
 /* A 4" iPhone with the keypad open: the digits typed take the name's place,
    and End shares its row with Hide while Audio and Mute step aside. */
@@ -644,7 +647,6 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
   .fill .incall.keys .keypad { margin-top: auto; }
   .incall.keys .incall-actions { align-self: stretch; }
   .incall.keys .end-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; width: 100%; }
-  .incall.keys .end-row .action { grid-column: 2; }
   .incall.keys .hide-keys { display: block; justify-self: center; height: 50px; font-weight: 600; }
 }
 .action {
@@ -667,6 +669,12 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 }
 .action-icon svg { width: 26px; height: 26px; fill: currentColor; }
 .action.on .action-icon { background: var(--text); color: var(--bg); }
+.action.record .action-icon { color: var(--red); }
+.action.record.on .action-icon { background: var(--red); color: #fff; }
+.action:disabled { opacity: 0.45; cursor: default; }
+/* Recording: a red dot and REC after the timer. */
+.status .rec { margin-left: 10px; color: var(--red); font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; }
+.status .rec::before { content: ""; display: inline-block; width: 0.6em; height: 0.6em; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 0.05em; }
 
 /* An incoming call */
 .incoming {
@@ -763,3 +771,97 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+
+/* A recorded call's row, opened: its recording to play. */
+.recent .player { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.recent .player .play {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+  display: grid;
+  place-items: center;
+}
+@media (hover: hover) { .recent .player .play:hover { background: var(--bg); } }
+.recent .player .play svg { width: 24px; height: 24px; fill: currentColor; }
+.recent .player input { flex: 1; min-width: 0; }
+.recent .player .at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; }
+.recent .player .delete {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.recent .player .delete:hover { background: var(--bg); color: var(--red); }
+.recent .player .delete:disabled { opacity: 0.4; cursor: default; }
+.recent .player .delete svg { width: 18px; height: 18px; fill: currentColor; }
+.recent .player .from-at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
+/* A recorded call, closed: a play button under the time, which opens it. */
+.recent.recorded .when { grid-column: 2; }
+.recent .rowplay {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: end;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--key);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+}
+.recent .rowplay svg { width: 14px; height: 14px; fill: currentColor; }
+.recent.recorded.open .when { grid-column: 2 / span 2; }
+
+/* Seek bars: a thin track filled up to a small dot. --p is how far along. */
+.scrub { -webkit-appearance: none; appearance: none; height: 24px; margin: 0; background: transparent; cursor: pointer; }
+.scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--text), var(--text)) 0 / var(--p, 0%) 100% no-repeat, var(--line);
+}
+.scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 50%; background: var(--text); }
+.scrub::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+.scrub::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--text); }
+.scrub::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--text); }
+.scrub:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+/* An opened message counts down instead. */
+.message.open .length { display: none; }
+/* With no number to call back, the play button takes the call button's place. */
+.recent.recorded.nocall .when { grid-column: 2 / span 2; }
+.recent.nocall .rowplay { grid-column: 4; grid-row: 1 / span 2; justify-self: stretch; width: 40px; height: 40px; margin: 0; }
+.recent.nocall .rowplay svg { width: 18px; height: 18px; }
+/* An opened message: copy and call by an unsaved number, delete by the seek bar. */
+.message.open .caller { grid-column: 2 / 5; }
+.caller .ring { display: inline-grid; vertical-align: middle; margin: -6px 0; }
+.message .seek .delete { flex: none; }
+/* What's playing: its pause button in blue. */
+.recent .player .play.playing { color: var(--accent); }
+.message .play.playing { background: var(--accent); color: var(--accent-text); }
+/* An opened message's call back, at the top right. */
+.message .callback {
+  grid-row: 1 / span 2;
+  grid-column: 4;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--key);
+  color: var(--green);
+  display: grid;
+  place-items: center;
+}
+.message .callback svg { width: 20px; height: 20px; fill: currentColor; }
+.message.open .caller { grid-column: 2 / 4; }

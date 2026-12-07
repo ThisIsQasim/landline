@@ -126,6 +126,28 @@
   preload="none"
 ></audio>
 
+{#snippet deleteButton(m)}
+  <button
+    class="delete"
+    aria-label={"Delete message from " + who(m.caller)}
+    disabled={deleting === m.id}
+    onclick={(e) => (e.stopPropagation(), remove(m))}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7zm4 2v8h1.5v-8zm2.5 0v8H14v-8z"/></svg>
+  </button>
+{/snippet}
+
+{#snippet callButton(m, number)}
+  <button
+    class="callback"
+    aria-label={"Call " + who(m.caller)}
+    title="Call"
+    onclick={(e) => (e.stopPropagation(), onCallBack(number))}
+  >
+    <Handset />
+  </button>
+{/snippet}
+
 {#if failed}
   <p class="empty error">Couldn't load messages.</p>
 {:else if list && list.length === 0}
@@ -148,6 +170,7 @@
       >
         <button
           class="play"
+          class:playing={current && !paused}
           aria-label={(current && !paused ? "Pause" : "Play") + " message from " + who(m.caller)}
           onclick={(e) => (e.stopPropagation(), toggle(m))}
         >
@@ -158,22 +181,17 @@
           {/if}
         </button>
         <div class="caller">
-          {#if !m.heard}<span class="dot" title="Not played"><span class="sr-only">Not played: </span></span>{/if}{who(m.caller)}{#if saved?.business}<Business />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}
+          {#if !m.heard}<span class="dot" title="Not played"><span class="sr-only">Not played: </span></span>{/if}{who(m.caller)}{#if saved?.business}<Business />{/if}{#if open === m.id && unsaved}<CopyButton number={m.caller} />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}
         </div>
         <div class="length">{duration(m.seconds)}</div>
         <div class="when">{formatWhen(new Date(m.time))}</div>
-        <button
-          class="delete"
-          aria-label={"Delete message from " + who(m.caller)}
-          disabled={deleting === m.id}
-          onclick={(e) => (e.stopPropagation(), remove(m))}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7zm4 2v8h1.5v-8zm2.5 0v8H14v-8z"/></svg>
-        </button>
+        {#if open !== m.id}{@render deleteButton(m)}{:else if saved || unsaved}{@render callButton(m, saved ? saved.number : m.caller)}{/if}
         {#if open === m.id}
           <div class="details">
             <div class="seek">
               <input
+                class="scrub"
+                style:--p={((current ? at : 0) / m.seconds) * 100 + "%"}
                 type="range"
                 min="0"
                 max={m.seconds}
@@ -183,23 +201,14 @@
                 onclick={(e) => e.stopPropagation()}
                 oninput={(e) => seek(m, e)}
               />
-              <span class="at">{duration(Math.floor(current ? at : 0))}</span>
+              <span class="at">-{duration(Math.ceil(Math.max(0, m.seconds - (current ? at : 0))))}</span>
+              {@render deleteButton(m)}
             </div>
-            {#if saved || unsaved}
+            {#if saved}
               <div class="from">
-                {#if saved}
                   {#if saved.label}<span class="label">{saved.label}</span>{/if}
                   <span class="number">{formatNumber(saved.number)}</span>
-                {/if}
-                <CopyButton number={saved ? saved.number : m.caller} />
-                <button
-                  class="icon ring"
-                  aria-label={"Call " + who(m.caller)}
-                  title="Call"
-                  onclick={(e) => (e.stopPropagation(), onCallBack(saved ? saved.number : m.caller))}
-                >
-                  <Handset />
-                </button>
+                <CopyButton number={saved.number} />
               </div>
             {/if}
           </div>

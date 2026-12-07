@@ -17,16 +17,17 @@ import (
 // The call log: one row per finished call, in an SQLite database at callLogPath.
 
 type callRecord struct {
-	ID        int64   `json:"id"`
-	Time      string  `json:"time"`      // when the call started, RFC 3339
-	Direction string  `json:"direction"` // in, out
-	Number    string  `json:"number"`
-	Result    string  `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
-	Detail    string  `json:"detail,omitempty"`
-	Seconds   float64 `json:"seconds"`           // connected time
-	User      string  `json:"user,omitempty"`    // who placed or answered the call on the web
-	Message   string  `json:"message,omitempty"` // the recording an incoming call left
-	New       bool    `json:"new,omitempty"`     // missed since the person last saw Recents
+	ID         int64       `json:"id"`
+	Time       string      `json:"time"`      // when the call started, RFC 3339
+	Direction  string      `json:"direction"` // in, out
+	Number     string      `json:"number"`
+	Result     string      `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
+	Detail     string      `json:"detail,omitempty"`
+	Seconds    float64     `json:"seconds"`              // connected time
+	User       string      `json:"user,omitempty"`       // who placed or answered the call on the web
+	Message    string      `json:"message,omitempty"`    // the recording an incoming call left
+	Recordings []recording `json:"recordings,omitempty"` // the call recorded from the web, a segment each
+	New        bool        `json:"new,omitempty"`        // missed since the person last saw Recents
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -49,6 +50,9 @@ func (p *Phone) trackCalls() {
 
 func recordFor(c *Call, end time.Time) callRecord {
 	r := callRecord{Time: c.started.Format(time.RFC3339), Detail: c.endDetail}
+	if c.media != nil {
+		r.Recordings = c.media.Saved()
+	}
 	if !c.connectedAt.IsZero() {
 		r.Seconds = end.Sub(c.connectedAt).Round(time.Second).Seconds()
 	}
@@ -106,6 +110,11 @@ func insertCall(d *sql.DB, r callRecord) int64 {
 	if err != nil {
 		return 0
 	}
+	for _, rec := range r.Recordings {
+		if _, err := d.Exec(`INSERT INTO recordings (name, call, at) VALUES (?, ?, ?)`, rec.Name, id, rec.At); err != nil {
+			log.Printf("call log: %v", err)
+		}
+	}
 	logged.Store(id)
 	return id
 }
@@ -127,15 +136,21 @@ func readCallLog(limit int, before, after int64) []callRecord {
 		log.Printf("call log: %v", err)
 		return nil
 	}
-	defer rows.Close()
 	var out []callRecord
 	for rows.Next() {
 		var r callRecord
 		if err := rows.Scan(&r.ID, &r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message); err != nil {
 			log.Printf("call log: %v", err)
-			return out
+			break
 		}
 		out = append(out, r)
+	}
+	rows.Close() // before the next query: the database has one connection
+	if len(out) > 0 {
+		recs := recordingsOf(d, out[len(out)-1].ID, out[0].ID)
+		for i := range out {
+			out[i].Recordings = recs[out[i].ID]
+		}
 	}
 	return out
 }
@@ -180,6 +195,9 @@ func callDB() (*sql.DB, error) {
 		user      TEXT NOT NULL DEFAULT '',
 		message   TEXT NOT NULL DEFAULT ''
 	)`)
+	if err == nil {
+		err = initRecordings(d)
+	}
 	if err == nil {
 		err = initUnread(d)
 	}

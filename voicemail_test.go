@@ -71,6 +71,7 @@ func setupDirs(t *testing.T) {
 	dir := t.TempDir()
 	promptsDir = filepath.Join(dir, "prompts")
 	messagesDir = filepath.Join(dir, "messages")
+	recordingsDir = filepath.Join(dir, "recordings")
 	callLogPath = filepath.Join(dir, "calls.db")
 	voicemailPIN = ""
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {

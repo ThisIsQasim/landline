@@ -13,6 +13,7 @@ export const call = $state({
   dialed: "",            // the number this call is to
   phase: "",             // calling, ringing, connected
   muted: false,
+  recording: false,      // the call is being recorded
   keys: "",              // digits sent during the call
   via: "",               // the call's audio path: webrtc or websocket
   lastVia: "",           // the last call's
@@ -87,6 +88,7 @@ async function begin(number, command, opening) {
   call.phase = "calling";
   call.muted = false;
   call.keys = "";
+  call.recording = false;
   call.note = "";
   earlyMedia = false;
   ended = false;
@@ -179,6 +181,10 @@ function openSocket(command, opening) {
       if (ev.via === "webrtc") watchStats();
       return;
     }
+    if (ev.type === "recording") {
+      call.recording = ev.on === "true";
+      return;
+    }
     if (ev.type === "resumed") {
       resumed(ev.call);
       return;
@@ -260,6 +266,7 @@ if (typeof document !== "undefined") {
 // resumed takes up the call where the server says it is.
 function resumed(c) {
   lostAt = 0;
+  call.recording = !!c.recording;
   call.dialed = c.number || call.dialed;
   if (c.via) call.via = call.lastVia = c.via;
   if (c.state === "connected" && !call.connected) {
@@ -320,6 +327,7 @@ export async function rejoinCall(take = false) {
     call.phase = "calling";
     call.muted = false;
     call.keys = "";
+    call.recording = false;
     call.note = "";
     earlyMedia = true; // whatever it was ringing with plays on
     ended = false;
@@ -542,6 +550,12 @@ async function keepAwake() {
   } catch {
     wakeLock = null;
   }
+}
+
+// toggleRecord starts or stops recording the call; the server says when it has.
+export function toggleRecord() {
+  if (!call.connected || ws?.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "record", on: !call.recording }));
 }
 
 export function toggleMute() {

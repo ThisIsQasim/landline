@@ -30,10 +30,11 @@ var (
 
 	ringFor = 3 * time.Second // ring time before answering
 
-	promptsDir   = "/data/prompts"
-	messagesDir  = "/data/messages"
-	callLogPath  = "/data/calls.db"
-	voicemailPIN string // owner PIN; empty disables message playback
+	promptsDir    = "/data/prompts"
+	messagesDir   = "/data/messages"
+	recordingsDir = "/data/recordings" // recorded calls
+	callLogPath   = "/data/calls.db"
+	voicemailPIN  string // owner PIN; empty disables message playback
 
 	// Web UI, served only when PUBLIC_URL is set; it then needs the OIDC
 	// settings and SESSION_KEY; OIDC_CLIENT_SECRET is optional (without it the
@@ -79,6 +80,7 @@ func loadConfig() {
 
 	envString("PROMPTS_DIR", &promptsDir)
 	envString("MESSAGES_DIR", &messagesDir)
+	envString("RECORDINGS_DIR", &recordingsDir)
 	envString("CALL_LOG", &callLogPath)
 	envString("VOICEMAIL_PIN", &voicemailPIN)
 

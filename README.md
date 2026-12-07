@@ -28,10 +28,11 @@ All settings come from the environment.
 | `RING_FOR` | `3s` | Ring time before the voicemail answers |
 | `BROWSER_RING` | `20s` | Ring time before the voicemail answers while a web page is open to answer |
 | `PROMPTS_DIR` | `/data/prompts` | Prompt audio |
-| `MESSAGES_DIR` | `/data/messages` | Saved recordings |
+| `MESSAGES_DIR` | `/data/messages` | Voicemail messages |
+| `RECORDINGS_DIR` | `/data/recordings` | Recorded calls |
 | `VOICEMAIL_PIN` | none | Owner PIN for message playback |
-| `MAX_RECORDING` | `5m` | Longest recording |
-| `MIN_RECORDING` | `1s` | Shorter recordings aren't saved |
+| `MAX_RECORDING` | `5m` | Longest voicemail message |
+| `MIN_RECORDING` | `1s` | Shorter voicemail messages and call recordings aren't saved |
 | `PIN_TIMEOUT` | `15s` | Time allowed between PIN digits |
 | `WEBRTC_PORT` | none | UDP port for WebRTC call audio; without it calls carry their audio over the WebSocket |
 | `WEBRTC_HOSTS` | none | Comma-separated addresses browsers can reach `WEBRTC_PORT` at, such as a LAN address |
@@ -40,6 +41,8 @@ All settings come from the environment.
 With no PIN set, `*` does nothing.
 
 Web calls send their audio over WebRTC (DTLS-SRTP, G.711 A-law passed through untouched) when the browser can reach `WEBRTC_PORT`, and over the call's WebSocket otherwise, switching whenever the WebRTC path comes up or drops. Browsers are offered the same port on every address, so it must be reachable under that number on each. Pages send a heartbeat every 10 seconds; one silent for 30 seconds no longer counts as able to answer, so calls go to the voicemail after `RING_FOR`.
+
+A web call can be recorded, both sides mixed into one track, from Record to Stop as often as needed. Each stretch is saved in `RECORDINGS_DIR` as an A-law WAV file when the call ends, and played from the call's row in Recents. The other party isn't told.
 
 The client registers at start and renews as needed. A failed registration is retried every `REGISTER_RETRY`, and meanwhile the web UI shows the line as down. It stays up until it gets SIGINT, SIGTERM or SIGHUP. Then it hangs up any call and deregisters. SIGKILL can't be caught, so after one the registration lapses on its own within `REGISTER_EXPIRES` seconds.
 

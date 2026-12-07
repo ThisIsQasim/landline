@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -33,6 +34,7 @@ type liveCall struct {
 
 	mu        sync.Mutex
 	page      *pageLink // the page attached now; nil while there's none
+	recording bool      // the call is being recorded
 	state     string    // the latest state reported
 	detail    string
 	connected time.Time
@@ -168,6 +170,7 @@ func (l *liveCall) current() map[string]any {
 	if l.bridge.viaRTC() {
 		v["via"] = "webrtc"
 	}
+	v["recording"] = l.recording
 	if !l.connected.IsZero() {
 		v["elapsed"] = time.Since(l.connected).Seconds()
 	}
@@ -193,13 +196,14 @@ func (ws *webServer) currentCall(w http.ResponseWriter, r *http.Request, s *sess
 }
 
 type callCommand struct {
-	Type   string `json:"type"` // dial, answer, resume, hangup, key
+	Type   string `json:"type"` // dial, answer, resume, hangup, key, record
 	Number string `json:"number"`
 	Key    string `json:"key"`
 	Offer  string `json:"offer"`  // with dial, answer or resume: the browser's WebRTC offer
 	Media  string `json:"media"`  // "webrtc": never fall back to the WebSocket
 	Device string `json:"device"` // the browser's own ID, kept across reloads
 	Take   bool   `json:"take"`   // with resume: move the call here from another of the user's devices
+	On     bool   `json:"on"`     // with record: start or stop recording
 }
 
 // call connects a page to a call over a WebSocket: JSON commands and events
@@ -382,6 +386,10 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			if lc != nil {
 				ws.hangup(lc.call)
 			}
+		case "record":
+			if lc != nil {
+				lc.record(cmd.On)
+			}
 		case "key":
 			if len(cmd.Key) == 1 && lc != nil {
 				k, call := cmd.Key[0], lc.call
@@ -399,6 +407,26 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	close(done)
 	wg.Wait()
+}
+
+// record starts or stops recording the call, once it's connected, and
+// tells the page attached.
+func (l *liveCall) record(on bool) {
+	call := l.call
+	ok := false
+	l.ws.phone.do(func() {
+		if l.ws.phone.call == call && (call.state == "active" || call.state == "answered") && call.media != nil {
+			call.media.Record(on, l.number, call.connectedAt)
+			ok = true
+		}
+	})
+	if !ok {
+		return
+	}
+	l.mu.Lock()
+	l.recording = on
+	l.mu.Unlock()
+	l.sendPage(map[string]string{"type": "recording", "on": strconv.FormatBool(on)})
 }
 
 // hangup ends call if it's still the phone's current call.

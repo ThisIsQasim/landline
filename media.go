@@ -189,6 +189,8 @@ type Media struct {
 	sent       atomic.Int64
 	sendErrs   atomic.Int64
 	finishedAt atomic.Int64 // unix nanos when the flow finished
+	rec        *recorder    // the call recording, once started
+	saved      []recording  // its segments, once saved
 }
 
 var (
@@ -345,6 +347,9 @@ func (m *Media) recvLoop() {
 			payload = convert(payload, &ulawToAlawTable)
 		}
 		m.mu.Lock()
+		if m.rec != nil {
+			m.rec.hear(payload)
+		}
 		m.flow.audio(payload)
 		m.mu.Unlock()
 	}
@@ -382,6 +387,9 @@ func (m *Media) sendLoop() {
 		var payload []byte
 		if remote != nil {
 			payload = m.flow.next()
+		}
+		if m.rec != nil {
+			m.rec.tick(payload)
 		}
 		finished := m.flow.Finished()
 		if event < 0 && len(m.keys) > 0 {
@@ -450,6 +458,12 @@ func (m *Media) Stop() {
 		m.conn.Close()
 		m.mu.Lock()
 		m.flow.close()
+		rec := m.rec
+		m.rec = nil
+		m.mu.Unlock()
+		saved := rec.save()
+		m.mu.Lock()
+		m.saved = saved
 		m.mu.Unlock()
 		log.Printf("audio stopped: %d packets received, %d sent", m.received.Load(), m.sent.Load())
 	})

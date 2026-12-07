@@ -49,6 +49,12 @@ func TestRTCDemo(t *testing.T) {
 		}
 	}()
 	p.registered, p.regSince = true, time.Now().Add(-2*time.Hour)
+	// The phone's timers, so finished calls go into the call log.
+	go func() {
+		for range time.Tick(time.Second) {
+			p.do(p.tick)
+		}
+	}()
 
 	webrtcPort, _ = strconv.Atoi(os.Getenv("LANDLINE_RTC_PORT"))
 	defer func() { webrtcPort, webrtcHosts, webrtcSTUN = 0, nil, "stun.l.google.com:19302" }()

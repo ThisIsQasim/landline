@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"math/big"
@@ -19,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -282,6 +284,25 @@ func TestUIDemo(t *testing.T) {
 		}
 		insertCall(d, c)
 	}
+	// A call recorded in two stretches.
+	if err := os.MkdirAll(recordingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := callRecord{Direction: "out", Number: "03000000123", Result: "answered", Seconds: 185, User: "Sam", Time: time.Now().Add(-90 * time.Minute).Format(time.RFC3339)}
+	for i, s := range []struct{ at, secs int }{{12, 40}, {90, 62}} {
+		audio := make([]byte, s.secs*8000)
+		for j := range audio {
+			audio[j] = linearToAlaw(int16(3000 * math.Sin(2*math.Pi*float64(250+150*i)*float64(j)/8000)))
+		}
+		name := fmt.Sprintf("%s-03000000123-%d.wav", time.Now().Add(-90*time.Minute).Format("20060102-150405"), i+1)
+		if err := os.WriteFile(filepath.Join(recordingsDir, name), alawWAV(audio), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec.Recordings = append(rec.Recordings, recording{Name: name, At: float64(s.at)})
+	}
+	if d, err := callDB(); err == nil {
+		insertCall(d, rec)
+	}
 	// Calls one after another from one number, which Recents shows as one row.
 	for _, c := range []callRecord{
 		{Direction: "out", Number: "080000123", Result: "answered", Seconds: 31, User: "Sam", Time: time.Now().Add(-40 * time.Minute).Format(time.RFC3339)},
@@ -374,7 +395,7 @@ func TestCallLog(t *testing.T) {
 	for i := range want {
 		want[i].Time = start.Format(time.RFC3339)
 		got[i].ID = 0
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("record %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}

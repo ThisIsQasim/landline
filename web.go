@@ -117,6 +117,8 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("POST /api/messages/{id}/heard", ws.auth(ws.sameOrigin(ws.heardMessage)))
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
 	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
+	mux.HandleFunc("GET /api/calls/{id}/recordings/{name}", ws.auth(ws.getRecording))
+	mux.HandleFunc("DELETE /api/calls/{id}/recordings/{name}", ws.auth(ws.sameOrigin(ws.deleteRecording)))
 	mux.HandleFunc("GET /api/unread", ws.auth(ws.unread))
 	mux.HandleFunc("GET /api/push", ws.auth(ws.pushKey))
 	mux.HandleFunc("POST /api/push", ws.auth(ws.sameOrigin(ws.subscribe)))
@@ -312,7 +314,7 @@ func (ws *webServer) listMessages(w http.ResponseWriter, r *http.Request, s *ses
 	writeJSON(w, list)
 }
 
-// deleteMessage removes a recording. The call log keeps its entry.
+// deleteMessage removes a voicemail message. The call log keeps its entry.
 func (ws *webServer) deleteMessage(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("id")
 	if !messageName.MatchString(id) {
@@ -344,7 +346,7 @@ func (ws *webServer) sameOrigin(h func(http.ResponseWriter, *http.Request, *sess
 	}
 }
 
-// getMessage serves a recording as 16-bit PCM WAV, which every browser plays.
+// getMessage serves a voicemail message as 16-bit PCM WAV, which every browser plays.
 func (ws *webServer) getMessage(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("id")
 	if !messageName.MatchString(id) {
@@ -366,11 +368,14 @@ func (ws *webServer) getMessage(w http.ResponseWriter, r *http.Request, s *sessi
 func wavSeconds(size int64) float64 { return float64(max(size-58, 0)) / 8000 }
 
 // messageSeconds is how long a saved message plays, 0 if it's gone.
-func messageSeconds(name string) float64 {
+func messageSeconds(name string) float64 { return savedSeconds(messagesDir, name) }
+
+// savedSeconds is how long a recording saved in dir plays, 0 if it's gone.
+func savedSeconds(dir, name string) float64 {
 	if !messageName.MatchString(name) {
 		return 0
 	}
-	info, err := os.Stat(filepath.Join(messagesDir, name))
+	info, err := os.Stat(filepath.Join(dir, name))
 	if err != nil {
 		return 0
 	}
@@ -425,7 +430,75 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 			list[i].New = list[i].ID > seen && list[i].Direction == "in" && list[i].Result == "missed"
 		}
 	}
+	for i := range list {
+		// Recordings deleted since go; the rest say how long they play.
+		kept := list[i].Recordings[:0]
+		for _, rec := range list[i].Recordings {
+			if rec.Seconds = savedSeconds(recordingsDir, rec.Name); rec.Seconds > 0 {
+				kept = append(kept, rec)
+			}
+		}
+		list[i].Recordings = kept
+	}
 	writeJSON(w, list)
+}
+
+// callRecording is the request's recording, {name} of the call {id}; ok is
+// false if the call has no such recording.
+func callRecording(r *http.Request) (id int64, name string, ok bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	name = r.PathValue("name")
+	if err != nil || !isRecordingName(name) {
+		return 0, "", false
+	}
+	d, err := callDB()
+	if err != nil {
+		log.Printf("call log: %v", err)
+		return 0, "", false
+	}
+	var n int
+	if d.QueryRow(`SELECT COUNT(*) FROM recordings WHERE call = ? AND name = ?`, id, name).Scan(&n) != nil || n == 0 {
+		return 0, "", false
+	}
+	return id, name, true
+}
+
+// getRecording serves a recording of a call as 16-bit PCM WAV.
+func (ws *webServer) getRecording(w http.ResponseWriter, r *http.Request, s *session) {
+	_, name, ok := callRecording(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	audio, err := readAlawWAV(filepath.Join(recordingsDir, name))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(pcmWAV(audio)))
+}
+
+// deleteRecording removes a recording of a call. The call log keeps the call.
+func (ws *webServer) deleteRecording(w http.ResponseWriter, r *http.Request, s *session) {
+	id, name, ok := callRecording(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := os.Remove(filepath.Join(recordingsDir, name)); err != nil && !os.IsNotExist(err) {
+		log.Printf("delete recording: %v", err)
+		http.Error(w, "could not delete the recording", http.StatusInternalServerError)
+		return
+	}
+	if d, err := callDB(); err == nil {
+		if _, err := d.Exec(`DELETE FROM recordings WHERE name = ?`, name); err != nil {
+			log.Printf("call log: %v", err)
+		}
+	}
+	log.Printf("web: %s deleted recording %s of call %d", s.Name, name, id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Bridge connects a call's audio to the browser: over WebRTC while that's up,
