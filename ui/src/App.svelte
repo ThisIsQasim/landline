@@ -21,6 +21,8 @@
   let updateSW;
   let wide = $state(false); // room for all three at once: columns instead of tabs
   let dockHeight = $state(0); // the tabs and any banners over them, which the page keeps clear of
+  let barHeight = $state(0); // the line's status at the top, which the page starts below
+  $effect(() => document.documentElement.style.setProperty("--bar", me && barHeight ? barHeight + "px" : "0px"));
 
   // On a call through the phone's receiver, holding it to your ear turns it
   // sideways: the screen then goes black, which an OLED screen shows as off,
@@ -309,7 +311,7 @@
 <h1 class="sr-only">Landline</h1>
 
 {#if me}
-  <header class="bar">
+  <header class="bar" bind:offsetHeight={barHeight}>
     <div class="who">
       <button
         class="user"
