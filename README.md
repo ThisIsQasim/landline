@@ -1,6 +1,6 @@
 # landline
 
-Voicemail for an IMS phone line. It registers the number and answers incoming calls after a short ring, and has a web app for messages and calls.
+Voicemail for a landline IMS line. It registers the number and answers incoming calls after a short ring, and has a web app for messages and calls.
 
 - **Callers** hear the greeting and a beep, then are recorded until they press any key, hang up, or reach 5 minutes. Recordings of a second or more are saved as A-law WAV files.
 - **The owner** presses `*` during the greeting, enters the PIN and presses `#` to hear every saved message, oldest first.
