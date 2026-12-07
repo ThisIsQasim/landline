@@ -745,9 +745,10 @@ body:has(.desk) .bar { display: none; }
 }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .search-area + .empty { padding-top: 24px; }
-/* Back to Recents from Preferences: a chevron, and Recents as its tab shows it. */
+/* Back to Recents from Preferences: a chevron, and Recents as its tab shows
+   it when it isn't the one selected. */
 /* Its highlight starts on the card's edge. */
-.to-recents { display: flex; align-items: flex-start; gap: 2px; margin: 0; padding: 4px 10px 4px 4px; border: 0; border-radius: 10px; background: none; color: var(--accent); }
+.to-recents { display: flex; align-items: flex-start; gap: 2px; margin: 0; padding: 4px 10px 4px 4px; border: 0; border-radius: 10px; background: none; color: var(--muted); }
 /* Level with the clock. */
 .to-recents .chevron { margin-top: 1px; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .to-recents .tab-like { display: grid; justify-items: center; gap: 2px; font-size: 0.75rem; font-weight: 600; }
@@ -755,7 +756,7 @@ body:has(.desk) .bar { display: none; }
 .to-recents .icon svg { width: 24px; height: 24px; fill: currentColor; }
 .to-recents .badge { box-shadow: 0 0 0 2px var(--bg); }
 @media (hover: hover) {
-  .to-recents:hover { background: var(--key); }
+  .to-recents:hover { background: var(--key); color: var(--text); }
   .to-recents:hover .badge { box-shadow: 0 0 0 2px var(--key); }
 }
 .to-recents:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
