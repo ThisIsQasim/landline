@@ -133,7 +133,7 @@
     } else if (k === "Enter" && call.number && !t.closest?.("button, a")) {
       e.preventDefault();
       startCall();
-    } else if (k === "Escape" && call.number && !document.querySelector(".menu")) {
+    } else if (k === "Escape" && call.number) {
       call.number = "";
     }
   }

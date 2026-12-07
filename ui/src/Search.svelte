@@ -3,7 +3,7 @@
   // search is tapped and stay until Cancel. filters are { id, label }; one
   // turned on turns off the ones in clashes[its id], which could never match
   // with it.
-  let { query = $bindable(""), on = $bindable([]), filters, clashes = {}, label, children } = $props();
+  let { query = $bindable(""), on = $bindable([]), filters, clashes = {}, label, aside, children } = $props();
 
   let field = $state();
   let searching = $state(false); // the filters are up
@@ -22,21 +22,28 @@
 
 <div class="search-area">
   <div class="search-row">
-    <input
-      bind:this={field}
-      bind:value={query}
-      class="search"
-      type="search"
-      placeholder="Search"
-      aria-label={label}
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck="false"
-      enterkeyhint="search"
-      onfocus={() => (searching = true)}
-      onkeydown={(e) => e.key === "Enter" && field.blur()}
-    />
-    {#if searching}<button class="link cancel" onclick={cancel}>Cancel</button>{/if}
+    <div class="search-field">
+      <input
+        bind:this={field}
+        bind:value={query}
+        class="search"
+        type="search"
+        placeholder="Search"
+        aria-label={label}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        enterkeyhint="search"
+        onfocus={() => (searching = true)}
+        onkeydown={(e) => e.key === "Enter" && field.blur()}
+      />
+      {#if searching}
+        <button class="cancel" aria-label="Cancel search" onclick={cancel}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+        </button>
+      {/if}
+    </div>
+    {@render aside?.()}
   </div>
   {#if searching}
     <div class="chips" role="group" aria-label="Filters">

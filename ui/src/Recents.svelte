@@ -10,7 +10,7 @@
   import { who, contactOf, numbersOf, matchesSearch } from "./lib/contacts.svelte.js";
   import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
 
-  let { onCallBack, onSignedOut, me = "" } = $props();
+  let { onCallBack, onSignedOut, me = "", aside } = $props();
 
   let list = $state(null);
   let failed = $state(false);
@@ -45,24 +45,29 @@
     return parts(e).filter((p) => !same.has(p)).join(" · ");
   }
 
+  // What a call has to play: the message it left, or the recordings made of
+  // it, a segment each. { kind, name, seconds, at }
+  const tracksOf = (c) =>
+    c.message ? [{ kind: "message", name: c.message, seconds: c.messageSeconds }] : (c.recordings || []).map((r) => ({ kind: "recording", ...r }));
+
   // A row opens when it has more to show: the contact, a number to copy,
-  // earlier calls or a recording.
-  const opensOf = (g) => !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || !!g.calls[0].recordings?.length;
+  // earlier calls, a message or a recording.
+  const opensOf = (g) => !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || tracksOf(g.calls[0]).length > 0;
 
   // The row opened to show its details, by its group's id: one at a time.
   let open = $state(null);
 
   function toggle(g) {
     open = open === g.id ? null : g.id;
-    if (playing && open !== playing.call) stop(); // a recording plays only in its open row
+    if (playing && open !== playing.call) stop(); // what plays, plays only in its open row
   }
 
-  // A recorded call's recordings, a segment each, played in its row.
+  // A call's message or recordings, played in its row.
   let player;
-  let playing = $state(null); // the recording loaded, and its call's id: { call, name }
+  let playing = $state(null); // what's loaded, and its call's id: { call, name }
   let paused = $state(true);
   let at = $state(0); // seconds into it
-  let deleting = $state(null); // the recording being deleted, by name
+  let deleting = $state(null); // what's being deleted, by name
 
   const isPlaying = (c, r) => playing?.call === c.id && playing.name === r.name;
 
@@ -74,23 +79,28 @@
     }
     playing = { call: c.id, name: r.name };
     at = 0;
-    player.src = "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name);
+    player.src = r.kind === "message" ? "/api/messages/" + encodeURIComponent(r.name) : "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name);
     player.play();
+    // Playing a message is hearing it.
+    if (r.kind === "message" && c.unheard) {
+      c.unheard = false;
+      post("/api/messages/" + encodeURIComponent(r.name) + "/heard").then(refreshUnread, () => {});
+    }
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: "Call with " + who(c.number),
+        title: (r.kind === "message" ? "Message from " : "Call with ") + who(c.number),
         artist: formatWhen(new Date(c.time)),
       });
     }
   }
 
-  // listen opens a recorded call's row and plays its first recording.
+  // listen opens a call's row and plays its message or first recording.
   function listen(g, c) {
     if (open !== g.id) toggle(g);
-    play(c, c.recordings[0]);
+    play(c, tracksOf(c)[0]);
   }
 
-  // seek moves to a point in a recording, starting it if it isn't playing.
+  // seek moves to a point in a track, starting it if it isn't playing.
   function seek(c, r, e) {
     const t = Number(e.currentTarget.value);
     if (!isPlaying(c, r)) play(c, r);
@@ -105,19 +115,32 @@
     at = 0;
   }
 
-  async function removeRecording(c, r) {
-    const what = c.recordings.length > 1 ? "this recording" : "the recording";
-    if (!confirm("Delete " + what + " of the call with " + who(c.number) + "?")) return;
+  // nameOf says what a track is, for its buttons and the question before
+  // deleting it.
+  const nameOf = (c, r) =>
+    r.kind === "message" ? "the message" : c.recordings.length > 1 ? "the recording from " + duration(r.at) : "the recording";
+
+  async function remove(c, r) {
+    const what = r.kind === "message" ? "the message from " : (c.recordings.length > 1 ? "this recording" : "the recording") + " of the call with ";
+    if (!confirm("Delete " + what + who(c.number) + "?")) return;
     deleting = r.name;
     try {
-      const res = await fetch("/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name), { method: "DELETE" });
+      const url = r.kind === "message" ? "/api/messages/" + encodeURIComponent(r.name) : "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name);
+      const res = await fetch(url, { method: "DELETE" });
       if (res.status === 401) return onSignedOut();
       if (!res.ok && res.status !== 404) throw new Error(res.status);
       if (isPlaying(c, r)) stop();
-      c.recordings = c.recordings.filter((x) => x.name !== r.name);
+      if (r.kind === "message") {
+        const was = c.unheard;
+        c.message = "";
+        c.unheard = false;
+        if (was) refreshUnread();
+      } else {
+        c.recordings = c.recordings.filter((x) => x.name !== r.name);
+      }
       if (open === c.id && !opensOf({ calls: [c] })) open = null;
     } catch {
-      alert("Couldn't delete the recording. Please try again.");
+      alert("Couldn't delete " + nameOf(c, r) + ". Please try again.");
     } finally {
       deleting = null;
     }
@@ -144,6 +167,7 @@
   const filters = [
     { id: "missed", label: "Missed" },
     { id: "voicemail", label: "Voicemail" },
+    { id: "unheard", label: "Unheard" },
     { id: "recorded", label: "Recorded" },
     { id: "in", label: "Incoming" },
     { id: "out", label: "Outgoing" },
@@ -152,13 +176,16 @@
     { id: "unknown", label: "Unknown" },
     { id: "business", label: "Corporates" },
   ];
-  // Missed calls and messages have no one of ours on them, and come in.
+  // Missed calls and messages have no one of ours on them, and come in;
+  // calls that left a message weren't recorded.
   const clashes = {
-    missed: ["voicemail", "out", "mine"],
-    voicemail: ["missed", "out", "mine"],
+    missed: ["voicemail", "unheard", "out", "mine"],
+    voicemail: ["missed", "out", "mine", "recorded"],
+    unheard: ["missed", "out", "mine", "recorded"],
+    recorded: ["voicemail", "unheard"],
     in: ["out"],
-    out: ["in", "missed", "voicemail"],
-    mine: ["missed", "voicemail"],
+    out: ["in", "missed", "voicemail", "unheard"],
+    mine: ["missed", "voicemail", "unheard"],
     known: ["unknown"],
     unknown: ["known", "business"],
     business: ["unknown"],
@@ -166,6 +193,7 @@
   const tests = {
     missed,
     voicemail: (c) => c.result === "message",
+    unheard: (c) => !!c.unheard,
     recorded: (c) => !!c.recordings?.length,
     in: (c) => c.direction === "in",
     out: (c) => c.direction === "out",
@@ -178,7 +206,8 @@
   const shown = $derived(filtering ? (list || []).filter((c) => on.every((f) => tests[f](c)) && matchesSearch(query, c.number, [c.user])) : list || []);
 
   // The calls by day, and within a day, calls one after another with the
-  // same number, direction and missedness make one row, unless recorded. A
+  // same number, direction and missedness make one row, unless one has a
+  // message or recording to play. A
   // group's id is its oldest call's, which stays put as newer calls arrive.
   const byDay = $derived.by(() => {
     const out = [];
@@ -188,7 +217,7 @@
       if (!day || day.key !== d.toDateString()) out.push((day = { key: d.toDateString(), label: dayLabel(d), groups: [] }));
       const g = day.groups[day.groups.length - 1];
       const first = g?.calls[0];
-      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !first.recordings?.length && !c.recordings?.length) {
+      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !tracksOf(first).length && !tracksOf(c).length) {
         g.calls.push(c);
         g.id = c.id;
       } else {
@@ -292,7 +321,7 @@
 {:else if list && list.length === 0}
   <p class="empty">No calls yet.</p>
 {:else if list}
-  <Search bind:query bind:on {filters} {clashes} label="Search calls">
+  <Search bind:query bind:on {filters} {clashes} {aside} label="Search calls">
   {#if filtering && !shown.length && !more}
     <p class="empty">No calls match.</p>
   {/if}
@@ -303,11 +332,13 @@
       {@const c = g.calls[0]}
       {@const saved = contactOf(c.number)}
       {@const opens = opensOf(g)}
+      {@const tracks = tracksOf(c)}
+      {@const fresh = g.calls.some((x) => x.new || x.unheard)}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li
         class="recent"
         class:missed={missed(c)}
-        class:new={g.calls.some((x) => x.new)}
+        class:new={fresh}
         class:open={open === g.id}
         class:static={!opens}
         aria-expanded={opens ? open === g.id : undefined}
@@ -316,9 +347,9 @@
         tabindex={opens ? 0 : undefined}
       >
         <div class="dir" title={c.direction === "in" ? "Incoming" : "Outgoing"}>{@render arrow(c)}</div>
-        <div class="caller">{#if g.calls.some((x) => x.new)}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if saved?.business}<Business />{/if}{#if g.calls.length > 1}<span class="times">{" (" + g.calls.length + ")"}</span>{/if}{#if open === g.id && !saved && dialable.test(c.number)}<CopyButton number={c.number} />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
+        <div class="caller">{#if fresh}<span class="dot" title="New"><span class="sr-only">New: </span></span>{/if}{who(c.number)}{#if saved?.business}<Business />{/if}{#if g.calls.length > 1}<span class="times">{" (" + g.calls.length + ")"}</span>{/if}{#if open === g.id && !saved && dialable.test(c.number)}<CopyButton number={c.number} />{/if}{#if saved?.org}<span class="org"><span class="sep">{" · "}</span>{saved.org}</span>{/if}</div>
         <time class="time" datetime={c.time} title={formatWhen(new Date(c.time))}>{timeOf(new Date(c.time))}</time>
-        <div class="when">{#if c.recordings?.length && c.seconds > 0 && open !== g.id}{@const [first, , ...rest] = parts(c, true)}{first + " · "}<button class="durplay" aria-label={"Play the recording of the call with " + who(c.number)} onclick={(e) => (e.stopPropagation(), listen(g, c))}><svg viewBox="8 5 11 14" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>{duration(c.seconds)}</button>{rest.map((p) => " · " + p).join("")}{:else}{summary(c, open !== g.id)}{/if}</div>
+        <div class="when">{#if tracks.length && open !== g.id}{@const [first, ...more] = parts(c, true)}{@const rest = c.seconds > 0 ? more.slice(1) : more}{first + " · "}<button class="durplay" aria-label={"Play " + nameOf(c, tracks[0]) + (tracks[0].kind === "message" ? " from " : " of the call with ") + who(c.number)} onclick={(e) => (e.stopPropagation(), listen(g, c))}><svg viewBox="8 5 11 14" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>{duration(c.seconds > 0 ? c.seconds : tracks[0].seconds)}</button>{rest.map((p) => " · " + p).join("")}{:else}{summary(c, open !== g.id)}{/if}</div>
         {#if dialable.test(c.number)}
           <button class="callback" aria-label={"Call " + who(c.number)} onclick={(e) => (e.stopPropagation(), onCallBack(c.number))}>
             <Handset />
@@ -327,11 +358,11 @@
         {#if open === g.id}
           {@const numbers = saved ? numbersOf(saved) : []}
           <div class="details" class:unlabelled={!numbers.some((n) => n.label)}>
-            {#each c.recordings || [] as r (r.name)}
+            {#each tracks as r (r.name)}
               {@const current = isPlaying(c, r)}
-              {@const name = c.recordings.length > 1 ? "the recording from " + duration(r.at) : "the recording"}
+              {@const name = nameOf(c, r)}
               <div class="player">
-                {#if c.recordings.length > 1}<span class="from-at">at {duration(r.at)}</span>{/if}
+                {#if tracks.length > 1}<span class="from-at">at {duration(r.at)}</span>{/if}
                 <button
                   class="play"
                   class:playing={current && !paused}
@@ -361,7 +392,7 @@
                   class="delete"
                   aria-label={"Delete " + name}
                   disabled={deleting === r.name}
-                  onclick={(e) => (e.stopPropagation(), removeRecording(c, r))}
+                  onclick={(e) => (e.stopPropagation(), remove(c, r))}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7zm4 2v8h1.5v-8zm2.5 0v8H14v-8z"/></svg>
                 </button>

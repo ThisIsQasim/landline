@@ -21,7 +21,7 @@ function words(n) {
     case "ring":
       return { title: who, body: "Incoming call", tab: "dialer" };
     case "message":
-      return { title: who, body: n.seconds ? `New message, ${duration(n.seconds)}` : "New message", tab: "messages" };
+      return { title: who, body: n.seconds ? `New message, ${duration(n.seconds)}` : "New message", tab: "recents" };
     case "answered":
       return { title: who, body: n.user ? `Answered by ${n.user}` : "Answered", tab: "recents" };
     default:
@@ -67,7 +67,7 @@ self.addEventListener("push", (e) => {
 // open if there is one.
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const tab = e.notification.data?.tab || "messages";
+  const tab = e.notification.data?.tab || "recents";
   e.waitUntil(
     (async () => {
       const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

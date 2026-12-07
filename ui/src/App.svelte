@@ -10,19 +10,19 @@
   import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
   import { push, checkPush, setPush, stopPush, clearNotifications } from "./lib/push.svelte.js";
   import IncomingCall from "./IncomingCall.svelte";
-  import Messages from "./Messages.svelte";
   import Recents from "./Recents.svelte";
   import Dialer from "./Dialer.svelte";
 
   let me = $state(null);
   let view = $state("loading"); // loading, signin, app
-  let tab = $state("messages");
+  let tab = $state("recents");
   let updateReady = $state(false);
   let updateSW;
-  let wide = $state(false); // room for all three at once: columns instead of tabs
+  let wide = $state(false); // room for the phone beside a page: no tabs
+  let page = $state("recents"); // the page beside the phone, on a big screen
   let dockHeight = $state(0); // the tabs and any banners over them, which the page keeps clear of
-  let barHeight = $state(0); // the line's status at the top, which the page starts below
-  $effect(() => document.documentElement.style.setProperty("--bar", me && barHeight ? barHeight + "px" : "0px"));
+  let barHeight = $state(0); // the strip over the top, which the page starts below
+  $effect(() => document.documentElement.style.setProperty("--bar", view === "app" && barHeight ? barHeight + "px" : "0px"));
 
   // On a call through the phone's receiver, holding it to your ear turns it
   // sideways: the screen then goes black, which an OLED screen shows as off,
@@ -44,14 +44,18 @@
     lastTap = now;
   }
 
+  // Preferences, on the phone's tabs, is you: a profile icon and your first name.
+  const firstName = $derived(me?.name.trim().split(/\s+/)[0] || "");
+
   const tabs = [
     { id: "recents", label: "Recents" },
     { id: "dialer", label: "Call" },
-    { id: "messages", label: "Messages" },
+    { id: "preferences", label: "Preferences" },
   ];
 
   function select(id) {
     tab = id;
+    if (id !== "dialer") page = id;
     history.replaceState(null, "", "#" + id);
   }
 
@@ -64,14 +68,7 @@
     view = "signin";
   }
 
-  let menuOpen = $state(false);
-
-  function closeMenu(e) {
-    if (menuOpen && !e.target.closest(".who")) menuOpen = false;
-  }
-
   async function signOut() {
-    menuOpen = false;
     await stopPush().catch(() => {});
     await fetch("/auth/logout", { method: "POST" });
     signedOut();
@@ -113,16 +110,7 @@
     : line.sip === "down" ? "down"
     : "checking"
   );
-  const healthLabel = { ready: "Line ready", down: "Line down", offline: "Not connected", checking: "Checking line" };
-  const healthDetail = $derived(
-    health === "ready" ? `Registered since ${since(line.since)}`
-    : health === "down" ? `Not registered since ${since(line.since)}`
-    : health === "offline" ? "Can't reach the server"
-    : "Waiting for the server"
-  );
-
   const lineLabel = { ready: "Ready", down: "Down", offline: "Unknown", checking: "Checking" };
-  const cornerLabel = { ready: "Connected", down: "Line down", offline: "Offline", checking: "Connecting" };
   const linkLabel = { up: "Connected", down: "Reconnecting", connecting: "Connecting" };
   const media = [
     { id: "auto", label: "Auto" },
@@ -191,7 +179,7 @@
     contactsNote = "";
   }
 
-  // Registering the line again from the menu.
+  // Registering the line again from Preferences.
   let reg = $state(""); // "", working, done or failed
   const regLabel = { "": "Register again", working: "Registering…", done: "Registered", failed: "Couldn't register" };
   let regReset;
@@ -209,8 +197,14 @@
 
   // The counts on the tabs: checked on opening, when a call goes into the
   // log, and on coming back to the page.
-  const counts = $derived({ messages: unread.messages, recents: unread.missed });
-  const countLabel = { messages: "not played", recents: "missed" };
+  // Recents counts missed calls since it was last looked at, and messages
+  // not yet played.
+  const counts = $derived({ recents: unread.missed + unread.messages });
+  const countLabel = { recents: "new" };
+  // Preferences lists the microphones and speakers when it shows.
+  $effect(() => {
+    if (view === "app" && ((wide ? page : tab) === "preferences")) untrack(listDevices);
+  });
   $effect(() => {
     line.log;
     if (view === "app") untrack(refreshUnread);
@@ -272,27 +266,14 @@
       onNeedReload: () => (reloadWanted = true),
       onRegisteredSW: (_url, reg) => (swReg = reg),
     });
-    const mq = matchMedia("(min-width: 1100px)");
+    const mq = matchMedia("(min-width: 900px)");
     wide = mq.matches;
     mq.addEventListener("change", (e) => (wide = e.matches));
     const turned = matchMedia("(orientation: landscape)");
     landscape = turned.matches;
     turned.addEventListener("change", (e) => (landscape = e.matches));
-    try {
-      me = await getJSON("/api/me");
-    } catch (e) {
-      view = "signin";
-      return;
-    }
-    view = "app";
-    watchLine();
-    // A call this browser had before the page reloaded carries on here.
-    rejoinCall().then(() => call.active && select("dialer"));
-    checkPush().catch(() => {});
-    loadContacts().catch(() => {});
-    clearNotifications().catch(() => {});
     document.addEventListener("visibilitychange", () => {
-      if (view !== "app" || document.visibilityState !== "visible") return;
+      if (!me || document.visibilityState !== "visible") return;
       refreshUnread();
       clearNotifications().catch(() => {});
       loadContacts().catch(() => {});
@@ -301,148 +282,246 @@
     navigator.serviceWorker?.addEventListener("message", (e) => {
       if (e.data?.type === "open" && tabs.some((t) => t.id === e.data.tab)) select(e.data.tab);
     });
-    const wanted = location.hash.slice(1);
-    select(tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id);
+    loadMe();
   });
+
+  // Who's signed in. Only the server saying the session has ended shows the
+  // sign-in page: anything else (no network, the server down or restarting)
+  // shows the dial pad, with the line's banner saying what's wrong, and asks
+  // again until the server answers.
+  let meRetry;
+  async function loadMe() {
+    clearTimeout(meRetry);
+    try {
+      me = await getJSON("/api/me");
+    } catch (e) {
+      if (e instanceof SignedOut) return signedOut();
+      if (view !== "app") {
+        view = "app";
+        watchLine();
+        select("dialer");
+      }
+      meRetry = setTimeout(loadMe, 5000);
+      return;
+    }
+    const opening = view !== "app";
+    view = "app";
+    if (opening) {
+      watchLine();
+      const wanted = location.hash.slice(1);
+      select(tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id);
+    }
+    // A call this browser had before the page reloaded carries on here.
+    rejoinCall().then(() => call.active && select("dialer"));
+    checkPush().catch(() => {});
+    loadContacts().catch(() => {});
+    clearNotifications().catch(() => {});
+  }
 </script>
 
-<svelte:window onclick={closeMenu} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)} />
+<svelte:window
+  onkeydown={(e) => {
+    // Escape closes Preferences on a big screen, unless the dial pad has a
+    // number for it to clear, or a field has it.
+    if (e.key !== "Escape" || !wide || page !== "preferences" || call.number) return;
+    if (e.target.closest?.("input, select, textarea")) return;
+    select("recents");
+  }}
+/>
 
 <h1 class="sr-only">Landline</h1>
 
-{#if me}
-  <header class="bar" bind:offsetHeight={barHeight}>
-    <div class="who">
-      <button
-        class="user"
-        aria-haspopup="dialog"
-        aria-expanded={menuOpen}
-        title={view === "app" ? `${healthLabel[health]}: ${healthDetail}` : undefined}
-        onclick={() => {
-          menuOpen = !menuOpen;
-          if (menuOpen) listDevices();
-        }}
-      >
-        {#if view === "app"}
-          <span class="light {health}" aria-hidden="true"></span>
-          <span>{cornerLabel[health]}</span>
-        {:else}
-          <span>{me.name}</span>
-        {/if}
-      </button>
-      {#if menuOpen}
-        <div class="menu" role="dialog" aria-label="Account and connection">
-          <p class="menu-name">{me.name}</p>
-          {#if view === "app"}
-            <dl class="conn">
-              <dt>Line</dt>
-              <dd>
-                <span class="state {health}">{lineLabel[health]}</span>
-                {#if line.since && (health === "ready" || health === "down")}<small>since {since(line.since)}</small>{/if}
-                <button class="link refresh" class:failed={reg === "failed"} onclick={reregister} disabled={reg === "working"}>{regLabel[reg]}</button>
-              </dd>
-              <dt>Server</dt>
-              <dd>{linkLabel[line.link]}</dd>
-              <dt>{call.active ? "Call audio" : "Last call"}</dt>
-              <dd>{audioLabel}</dd>
-            </dl>
-            <div class="notify">
-              <label>
-                <span>Notifications</span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={push.state === "on"}
-                  disabled={push.busy || ["blocked", "install", "unsupported"].includes(push.state)}
-                  onchange={async (e) => {
-                    const el = e.currentTarget;
-                    await setPush(el.checked);
-                    el.checked = push.state === "on";
-                  }}
-                />
-              </label>
-              <small>{pushNote[push.state]}</small>
-            </div>
-            <div class="contacts">
-              <div class="contacts-head">
-                <span>Contacts</span>
-                <span class="muted">{contacts.count || "None"}</span>
-              </div>
-              <small>{contactsNote || contactsStatus}</small>
-              <div class="contacts-actions">
-                <label class="link" class:busy={importing}>
-                  {importing ? "Importing…" : "Import file"}
-                  <input type="file" accept=".vcf,text/vcard,text/x-vcard" class="sr-only" disabled={importing} onchange={importFile} />
-                </label>
-                {#if contacts.shortcut.connected}
-                  <button class="link" onclick={() => disconnectShortcut().catch(() => {})}>Disconnect</button>
-                {/if}
-                {#if contacts.count}
-                  <button class="link danger" onclick={removeContacts}>Remove</button>
-                {/if}
-              </div>
-            </div>
-            <fieldset class="seg">
-              <legend>Connection</legend>
-              <div class="seg-track">
-                {#each media as m (m.id)}
-                  <label>
-                    <input type="radio" name="media" value={m.id} checked={call.prefer === m.id} onchange={() => preferMedia(m.id)} />
-                    <span>{m.label}</span>
-                  </label>
-                {/each}
-              </div>
-              <small>{mediaNote[call.prefer]}</small>
-            </fieldset>
-            <div class="audio">
-              <label>
-                <span>Microphone</span>
-                <select value={devices.mic} onchange={(e) => useMic(e.currentTarget.value)}>
-                  <option value="">Default</option>
-                  {#each devices.mics as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
-                </select>
-              </label>
-              {#if canPickSpeaker && devices.speakers.length}
-                <label>
-                  <span>Speaker</span>
-                  <select value={speaker} onchange={(e) => useSpeaker(e.currentTarget.value)}>
-                    <option value="">Default</option>
-                    {#each devices.speakers as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-              {#if !devices.named}
-                <small>Allow the microphone to choose from your devices. <button class="link" onclick={nameDevices}>Allow</button></small>
-              {/if}
-            </div>
-          {/if}
-          <button class="signout" onclick={signOut}>Sign out</button>
+{#snippet preferences()}
+  <div class="prefs">
+    {#if wide}
+      <!-- On the phone, Preferences' tab already shows your name. Here: back to
+           Recents, with its count, and your name across from it. -->
+      <div class="me">
+        <button class="to-recents" onclick={() => select("recents")}>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          <span class="tab-like">
+            <span class="icon">
+              {@render tabIcon("recents")}
+              {#if counts.recents}<span class="badge" aria-hidden="true">{badge(counts.recents)}</span>{/if}
+            </span>
+            <span>Recents{#if counts.recents}<span class="sr-only">, {counts.recents} {countLabel.recents}</span>{/if}</span>
+          </span>
+        </button>
+        <p class="me-name">{me?.name}</p>
+      </div>
+    {/if}
+    <section class="group" aria-labelledby="prefs-line">
+      <h2 id="prefs-line">Line</h2>
+      <div class="rows">
+        <div class="row">
+          <span><span class="dot {health}" aria-hidden="true"></span>{lineLabel[health]}</span>
+          {#if line.since && (health === "ready" || health === "down")}<span class="value">since {since(line.since)}</span>{/if}
         </div>
-      {/if}
+        <div class="row"><span>Server</span><span class="value">{linkLabel[line.link]}</span></div>
+        <div class="row"><span>{call.active ? "Call audio" : "Last call"}</span><span class="value">{audioLabel}</span></div>
+        <button class="row action" class:failed={reg === "failed"} onclick={reregister} disabled={reg === "working"}>{regLabel[reg]}</button>
+      </div>
+    </section>
+    <section class="group" aria-labelledby="prefs-device">
+      <h2 id="prefs-device">This device</h2>
+      <div class="rows">
+        <label class="row">
+          <span class="stack"><span>Notifications</span><small>{pushNote[push.state]}</small></span>
+          <input
+            class="switch"
+            type="checkbox"
+            role="switch"
+            checked={push.state === "on"}
+            disabled={push.busy || ["blocked", "install", "unsupported"].includes(push.state)}
+            onchange={async (e) => {
+              const el = e.currentTarget;
+              await setPush(el.checked);
+              el.checked = push.state === "on";
+            }}
+          />
+        </label>
+        <label class="row">
+          <span>Microphone</span>
+          <select value={devices.mic} onchange={(e) => useMic(e.currentTarget.value)}>
+            <option value="">Default</option>
+            {#each devices.mics as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
+          </select>
+        </label>
+        {#if canPickSpeaker && devices.speakers.length}
+          <label class="row">
+            <span>Speaker</span>
+            <select value={speaker} onchange={(e) => useSpeaker(e.currentTarget.value)}>
+              <option value="">Default</option>
+              {#each devices.speakers as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        {#if !devices.named}
+          <div class="row note">
+            <small>Allow the microphone to choose from your devices.</small>
+            <button class="link" onclick={nameDevices}>Allow</button>
+          </div>
+        {/if}
+        <fieldset class="row seg">
+          <legend><span>Connection</span><small>{mediaNote[call.prefer]}</small></legend>
+          <div class="seg-track">
+            {#each media as m (m.id)}
+              <label>
+                <input type="radio" name="media" value={m.id} checked={call.prefer === m.id} onchange={() => preferMedia(m.id)} />
+                <span>{m.label}</span>
+              </label>
+            {/each}
+          </div>
+        </fieldset>
+      </div>
+    </section>
+    <section class="group" aria-labelledby="prefs-contacts">
+      <h2 id="prefs-contacts">Contacts</h2>
+      <div class="rows">
+        <div class="row">
+          <span class="stack"><span>{contacts.count ? `${contacts.count} ${contacts.count === 1 ? "contact" : "contacts"}` : "No contacts"}</span><small>{contactsNote || contactsStatus}</small></span>
+        </div>
+        <label class="row action" class:busy={importing}>
+          {importing ? "Importing…" : "Import file"}
+          <input type="file" accept=".vcf,text/vcard,text/x-vcard" class="sr-only" disabled={importing} onchange={importFile} />
+        </label>
+        {#if contacts.shortcut.connected}
+          <button class="row action" onclick={() => disconnectShortcut().catch(() => {})}>Disconnect Shortcut</button>
+        {/if}
+        {#if contacts.count}
+          <button class="row action danger" onclick={removeContacts}>Remove contacts</button>
+        {/if}
+      </div>
+    </section>
+    <div class="group">
+      <div class="rows">
+        <button class="row action danger center" onclick={signOut}>Sign out</button>
+      </div>
     </div>
-  </header>
+  </div>
+{/snippet}
+
+{#snippet tabIcon(id)}
+  {#if id === "preferences"}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm0 14a8 8 0 0 1-6.1-2.9 10 10 0 0 1 12.2 0A8 8 0 0 1 12 20z"/></svg>
+  {:else if id === "recents"}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.4l4.2 2.5 1-1.7-3.2-1.9V7z"/></svg>
+  {:else}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+  {/if}
+{/snippet}
+
+{#snippet account()}
+  <button class="account" aria-label="Preferences" title="Preferences" onclick={() => select("preferences")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm0 14a8 8 0 0 1-6.1-2.9 10 10 0 0 1 12.2 0A8 8 0 0 1 12 20z"/></svg></button>
+{/snippet}
+
+{#snippet tabButtons(list, current)}
+  {#each list as t (t.id)}
+    <button class="tab" aria-current={current === t.id ? "page" : undefined} aria-label={t.id === "preferences" ? "Preferences" : undefined} onclick={() => select(t.id)}>
+      <span class="icon">
+        {@render tabIcon(t.id)}
+        {#if counts[t.id]}<span class="badge" aria-hidden="true">{badge(counts[t.id])}</span>{/if}
+      </span>
+      <span>{t.id === "preferences" ? firstName || t.label : t.label}{#if counts[t.id]}<span class="sr-only">, {counts[t.id]} {countLabel[t.id]}</span>{/if}</span>
+    </button>
+  {/each}
+{/snippet}
+
+<!-- What's wrong with the line, or who else is using it. -->
+{#snippet banners()}
+  {#if health === "down"}
+    <div class="banner problem">
+      <span><strong>Line down</strong> since {since(line.since)}. Calls can't come in or go out.</span>
+    </div>
+  {:else if health === "offline"}
+    <div class="banner problem offline">
+      <span><strong>Can't reach the server.</strong> Reconnecting…</span>
+    </div>
+  {/if}
+  {#if onVoicemail}
+    <div class="banner onvoicemail">
+      <span>{who(line.number)} is on the voicemail</span>
+      <button class="link" onclick={answer}>Pick up</button>
+    </div>
+  {/if}
+  {#if inUse && line.mine}
+    <button class="banner oncall" onclick={moveHere}>
+      <span>{inUseText}</span>
+      <span>Move here</span>
+    </button>
+  {:else if inUse}
+    <div class="banner" role="status">
+      <span>{line.user || "Someone"} is {inUseText[0].toLowerCase() + inUseText.slice(1)}</span>
+    </div>
+  {/if}
+{/snippet}
+
+{#if view === "app"}
+  <!-- Fixed over the top, so the status bar takes its colour. -->
+  <div class="bar" bind:offsetHeight={barHeight}></div>
 {/if}
 
 {#if view === "app" && wide}
-  <!-- A big screen has room for everything at once. -->
-  <main class="columns">
-    <section class="col" aria-labelledby="col-recents">
-      <h2 id="col-recents" class="col-title">Recents{#if counts.recents}<span class="count">{badge(counts.recents)}<span class="sr-only"> missed</span></span>{/if}</h2>
-      <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} />
-    </section>
-    <section class="col fill" aria-labelledby="col-call">
-      <h2 id="col-call" class="col-title">Call</h2>
+  <!-- A big screen: the page, and the phone always in view beside it. -->
+  <div class="desk">
+    <main class="page">
+      {#if health === "down" || health === "offline" || onVoicemail || inUse}
+        <div class="banners">{@render banners()}</div>
+      {/if}
+      {#if page === "preferences"}
+        {@render preferences()}
+      {:else}
+        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} aside={account} />
+      {/if}
+    </main>
+    <section class="phone fill" aria-label="Phone">
       {#if ringing}
         <IncomingCall onAnswer={answer} />
       {:else}
         <Dialer />
       {/if}
     </section>
-    <section class="col" aria-labelledby="col-messages">
-      <h2 id="col-messages" class="col-title">Messages{#if counts.messages}<span class="count">{badge(counts.messages)}<span class="sr-only"> not played</span></span>{/if}</h2>
-      <Messages onCallBack={callBack} onSignedOut={signedOut} />
-    </section>
-  </main>
+  </div>
 {:else}
   <main class:has-tabs={view === "app"} class:fill={view === "app" && (tab === "dialer" || ringing)} style:--dock={dockHeight ? dockHeight + "px" : null}>
     {#if view === "signin"}
@@ -456,8 +535,8 @@
     {:else if view === "app"}
       {#if ringing}
         <IncomingCall onAnswer={answer} />
-      {:else if tab === "messages"}
-        <Messages onCallBack={callBack} onSignedOut={signedOut} />
+      {:else if tab === "preferences"}
+        {@render preferences()}
       {:else if tab === "recents"}
         <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} />
       {:else if tab === "dialer"}
@@ -467,58 +546,16 @@
   </main>
 {/if}
 
-{#if view === "app" && (!wide || health === "down" || health === "offline" || onVoicemail || inUse)}
+{#if view === "app" && !wide}
   <div class="dock" bind:offsetHeight={dockHeight}>
-    {#if health === "down"}
-      <div class="banner problem">
-        <span><strong>Line down</strong> since {since(line.since)}. Calls can't come in or go out.</span>
-      </div>
-    {:else if health === "offline"}
-      <div class="banner problem offline">
-        <span><strong>Can't reach the server.</strong> Reconnecting…</span>
-      </div>
-    {/if}
-    {#if onVoicemail}
-      <div class="banner onvoicemail">
-        <span>{who(line.number)} is on the voicemail</span>
-        <button class="link" onclick={answer}>Pick up</button>
-      </div>
-    {/if}
-    {#if inUse && line.mine}
-      <button class="banner oncall" onclick={moveHere}>
-        <span>{inUseText}</span>
-        <span>Move here</span>
+    {@render banners()}
+    {#if call.active && tab !== "dialer"}
+      <button class="banner oncall" onclick={() => select("dialer")}>
+        <span>{call.connected ? "On a call" : "Calling"} · {call.status}</span>
+        <span>Return to call</span>
       </button>
-    {:else if inUse}
-      <div class="banner" role="status">
-        <span>{line.user || "Someone"} is {inUseText[0].toLowerCase() + inUseText.slice(1)}</span>
-      </div>
     {/if}
-    {#if !wide}
-      {#if call.active && tab !== "dialer"}
-        <button class="banner oncall" onclick={() => select("dialer")}>
-          <span>{call.connected ? "On a call" : "Calling"} · {call.status}</span>
-          <span>Return to call</span>
-        </button>
-      {/if}
-      <nav class="tabs">
-        {#each tabs as t (t.id)}
-          <button class="tab" aria-current={tab === t.id ? "page" : undefined} onclick={() => select(t.id)}>
-            <span class="icon">
-              {#if t.id === "messages"}
-                <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke"><circle cx="6.5" cy="12" r="3.5"/><circle cx="17.5" cy="12" r="3.5"/><path d="M6.5 15.5h11"/></svg>
-              {:else if t.id === "recents"}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.4l4.2 2.5 1-1.7-3.2-1.9V7z"/></svg>
-              {:else}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
-              {/if}
-              {#if counts[t.id]}<span class="badge" aria-hidden="true">{badge(counts[t.id])}</span>{/if}
-            </span>
-            <span>{t.label}{#if counts[t.id]}<span class="sr-only">, {counts[t.id]} {countLabel[t.id]}</span>{/if}</span>
-          </button>
-        {/each}
-      </nav>
-    {/if}
+    <nav class="tabs">{@render tabButtons(tabs, tab)}</nav>
   </div>
 {/if}
 

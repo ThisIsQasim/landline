@@ -17,17 +17,19 @@ import (
 // The call log: one row per finished call, in an SQLite database at callLogPath.
 
 type callRecord struct {
-	ID         int64       `json:"id"`
-	Time       string      `json:"time"`      // when the call started, RFC 3339
-	Direction  string      `json:"direction"` // in, out
-	Number     string      `json:"number"`
-	Result     string      `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
-	Detail     string      `json:"detail,omitempty"`
-	Seconds    float64     `json:"seconds"`              // connected time
-	User       string      `json:"user,omitempty"`       // who placed or answered the call on the web
-	Message    string      `json:"message,omitempty"`    // the recording an incoming call left
-	Recordings []recording `json:"recordings,omitempty"` // the call recorded from the web, a segment each
-	New        bool        `json:"new,omitempty"`        // missed since the person last saw Recents
+	ID             int64       `json:"id"`
+	Time           string      `json:"time"`      // when the call started, RFC 3339
+	Direction      string      `json:"direction"` // in, out
+	Number         string      `json:"number"`
+	Result         string      `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
+	Detail         string      `json:"detail,omitempty"`
+	Seconds        float64     `json:"seconds"`                  // connected time
+	User           string      `json:"user,omitempty"`           // who placed or answered the call on the web
+	Message        string      `json:"message,omitempty"`        // the recording an incoming call left
+	Recordings     []recording `json:"recordings,omitempty"`     // the call recorded from the web, a segment each
+	MessageSeconds float64     `json:"messageSeconds,omitempty"` // how long the message plays
+	Unheard        bool        `json:"unheard,omitempty"`        // the person hasn't played the message
+	New            bool        `json:"new,omitempty"`            // missed since the person last saw Recents
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -214,4 +216,66 @@ func callDB() (*sql.DB, error) {
 	logged.Store(lastCallID(d))
 	db, dbPath = d, callLogPath
 	return db, nil
+}
+
+// withMessages gives the calls in list that left a message how long it plays
+// and whether the person has heard it, dropping messages deleted since. A
+// message its call doesn't name, saved before calls named theirs, goes with
+// the incoming call from that number it ended within ten minutes of.
+func withMessages(d *sql.DB, list []callRecord, heard map[string]bool) {
+	files := map[string]bool{}
+	for _, f := range listMessages() {
+		files[filepath.Base(f)] = true
+	}
+	named := map[string]bool{}
+	if rows, err := d.Query(`SELECT message FROM calls WHERE message != ''`); err == nil {
+		for rows.Next() {
+			var m string
+			if rows.Scan(&m) == nil {
+				named[m] = true
+			}
+		}
+		rows.Close()
+	} else {
+		log.Printf("call log: %v", err)
+	}
+	for i := range list {
+		c := &list[i]
+		if c.Message == "" && c.Direction == "in" && (c.Result == "missed" || c.Result == "no message") {
+			c.Message = unnamedMessage(c, files, named)
+			if c.Message != "" {
+				c.Result = "message"
+				named[c.Message] = true
+			}
+		}
+		if c.Message == "" {
+			continue
+		}
+		if !files[c.Message] {
+			c.Message = ""
+			continue
+		}
+		c.MessageSeconds = messageSeconds(c.Message)
+		c.Unheard = !heard[c.Message]
+	}
+}
+
+// unnamedMessage is the message no call names that c left, if any.
+func unnamedMessage(c *callRecord, files, named map[string]bool) string {
+	start, err := time.Parse(time.RFC3339, c.Time)
+	if err != nil {
+		return ""
+	}
+	caller := unsafeChars.ReplaceAllString(c.Number, "_")
+	for name := range files {
+		m := messageName.FindStringSubmatch(name)
+		if m == nil || named[name] || m[2] != caller {
+			continue
+		}
+		saved, err := time.ParseInLocation("20060102-150405", m[1], time.Local)
+		if err == nil && !saved.Before(start) && saved.Sub(start) <= time.Duration(c.Seconds)*time.Second+10*time.Minute {
+			return name
+		}
+	}
+	return ""
 }

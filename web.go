@@ -425,6 +425,7 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 		list = []callRecord{}
 	}
 	if d, err := callDB(); err == nil {
+		withMessages(d, list, heardBy(d, s.Sub))
 		seen := seenCalls(d, s.Sub)
 		for i := range list {
 			list[i].New = list[i].ID > seen && list[i].Direction == "in" && list[i].Result == "missed"
