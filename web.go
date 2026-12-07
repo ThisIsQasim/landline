@@ -624,6 +624,7 @@ func (ws *webServer) watchLine(w http.ResponseWriter, r *http.Request, s *sessio
 			}
 			continue
 		case st := <-lw.ch:
+			st.Mine = st.Sub != "" && st.Sub == s.Sub
 			b, _ := json.Marshal(st)
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 				return

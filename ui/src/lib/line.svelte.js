@@ -1,6 +1,10 @@
 // The line, as the server reports it.
-//   state: the incoming call: idle, ringing, voicemail (the voicemail
-//     answered and the caller is on it), or answered (by someone on the web)
+//   state: the call on the line: idle, ringing, voicemail (the voicemail
+//     answered and the caller is on it), answered (by someone on the web),
+//     or calling (placed from the web)
+//   user: who answered or placed the call
+//   talk: when the call was answered, in Unix ms; 0 before
+//   mine: the call is this page's user's, which they can move here
 //   sip: registered or down, or "" before the server has said
 //   since: when sip last changed, in Unix ms
 //   log: the newest call log entry's ID, changing as calls end
@@ -8,7 +12,7 @@
 //     it yet), up, or down (lost, reconnecting)
 //   started: when the server started, which changes with every deploy and
 //     every change to its settings
-export const line = $state({ id: "", state: "idle", number: "", user: "", sip: "", since: 0, log: 0, link: "connecting", started: "" });
+export const line = $state({ id: "", state: "idle", number: "", user: "", talk: 0, mine: false, sip: "", since: 0, log: 0, link: "connecting", started: "" });
 
 // The server pings every 15 seconds; three missed pings mean the stream is
 // dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
@@ -104,6 +108,8 @@ export function watchLine() {
     line.state = s.state;
     line.number = s.number || "";
     line.user = s.user || "";
+    line.mine = !!s.mine;
+    line.talk = s.talk || 0;
     line.sip = s.sip || "";
     line.since = s.since || 0;
     line.log = s.log || 0;

@@ -165,7 +165,7 @@
 {/snippet}
 
 {#if call.active}
-  <div class="incall" class:connected={call.connected} class:keys={showKeys}>
+  <div class="incall" class:connected={call.connected} class:keys={showKeys} class:typed={!!call.keys}>
     <div class="incall-head">
       <div class="avatar" class:pulse={!call.connected}>
         <Handset />
@@ -199,9 +199,14 @@
           <span>{call.muted ? "Unmute" : "Mute"}</span>
         </button>
       </div>
-      <div class="action">
-        {@render hangupButton()}
-        <span>End</span>
+      <div class="end-row">
+        <div class="action">
+          {@render hangupButton()}
+          <span>End</span>
+        </div>
+        {#if showKeys}
+          <button class="link hide-keys" onclick={() => (showKeys = false)}>Hide</button>
+        {/if}
       </div>
     </div>
 

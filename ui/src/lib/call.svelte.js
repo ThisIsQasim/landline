@@ -20,6 +20,7 @@ export const call = $state({
   rtt: 0,                // over WebRTC: round trip, ms
   prefer: localStorage.getItem("media") || "auto", // auto, webrtc or websocket
   note: "",              // a passing state shown in place of the timer: reconnecting
+  checked: false,        // the page has looked for a call of its own to take up again
 });
 
 let ws = null;
@@ -298,17 +299,20 @@ function note(text) {
 }
 
 // rejoinCall takes up a call this browser has going without a page: one this
-// page had before it was reloaded, or the app had before it was closed.
-export async function rejoinCall() {
+// page had before it was reloaded, or the app had before it was closed. With
+// take, it moves here the call the user has going on another device.
+export async function rejoinCall(take = false) {
   if (call.active || rejoining) return;
   rejoining = true;
+  // Safari lets a page pick its speaker only straight after a tap.
+  if (take) speakerRelay();
   try {
-    const res = await fetch("/api/call/current?device=" + encodeURIComponent(deviceId()));
+    const res = await fetch("/api/call/current?device=" + encodeURIComponent(deviceId()) + (take ? "&take=1" : ""));
     if (res.status !== 200 || call.active) return;
     const c = await res.json();
     // A page attached elsewhere is another window of this browser, unless
     // this tab had the call before it was reloaded.
-    if (c.attached && !sessionStorage.getItem("call")) return;
+    if (!take && c.attached && !sessionStorage.getItem("call")) return;
     call.active = true;
     call.connected = false;
     call.elapsed = 0;
@@ -320,25 +324,39 @@ export async function rejoinCall() {
     earlyMedia = true; // whatever it was ringing with plays on
     ended = false;
     hangingUp = false;
-    if (!ctxSink && devices.speaker && "setSinkId" in HTMLMediaElement.prototype) {
-      relay = new Audio();
-      relay.autoplay = true;
-      toSpeaker(relay);
-    }
+    if (!take) speakerRelay();
     if (!(await startAudio())) return;
-    note("Reconnecting…");
+    note(take ? "Moving the call here…" : "Reconnecting…");
     const offer = call.prefer === "websocket" ? "" : await offerRTC();
     if (ended || !call.active) return;
     lostAt = Date.now();
-    openSocket({ type: "resume", offer });
+    openSocket({ type: "resume", take, offer });
     keepAwake();
   } catch {
     // no call to rejoin, or the server's out of reach: the line says so
   } finally {
+    if (!call.active) dropRelay();
     rejoining = false;
+    call.checked = true;
   }
 }
 let rejoining = false;
+
+// speakerRelay sets up the element the call's sound plays through, where
+// that's how the speaker is picked (Safari).
+function speakerRelay() {
+  if (ctxSink || !devices.speaker || !("setSinkId" in HTMLMediaElement.prototype)) return;
+  relay = new Audio();
+  relay.autoplay = true;
+  toSpeaker(relay);
+}
+
+// dropRelay lets go of a relay set up for a call that didn't come.
+function dropRelay() {
+  if (!relay) return;
+  relay.srcObject = null;
+  relay = null;
+}
 
 // offerRTC starts a WebRTC connection for the call's audio and returns its
 // offer, or "" when the browser can't. The server answers over the WebSocket
@@ -468,6 +486,8 @@ const reasons = {
   "hung up": "Call ended",
   "the other side hung up": "Call ended",
   cancelled: "Call cancelled",
+  "moved to another device": "Call moved to another device",
+  "moved to another window": "Call moved to another window",
 };
 
 function finish(detail) {

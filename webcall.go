@@ -11,7 +11,8 @@ import (
 // A call placed or answered from the web UI belongs to the browser it was
 // placed or answered on, not to the page. A page attaches to it; a page that
 // goes away (closed, reloaded, frozen by the phone, cut off) can come back
-// to it from the same browser. While the call's WebRTC audio flows it
+// to it from the same browser, and its user can move it to another of
+// their devices. While the call's WebRTC audio flows it
 // carries on without a page. With neither a page nor the audio, it waits
 // rejoinWithin for one to come back before hanging up.
 
@@ -26,7 +27,7 @@ type liveCall struct {
 	bridge *Bridge
 	sub    string // whose call it is
 	name   string
-	device string // the browser it was placed or answered on, which alone can rejoin it
+	device string // the browser it is on, which alone can rejoin it; its user can move it to another
 	number string // the other party, as the page shows it
 	in     bool   // an incoming call
 
@@ -106,22 +107,30 @@ func (l *liveCall) detach(page *pageLink) {
 	}
 }
 
-// find returns the call on device, if s has one going there.
-func (ws *webServer) find(s *session, device string) *liveCall {
+// find returns the call s has going on device; with take, on any of their
+// devices.
+func (ws *webServer) find(s *session, device string, take bool) *liveCall {
 	ws.liveMu.Lock()
 	l := ws.live
 	ws.liveMu.Unlock()
-	if l == nil || l.sub != s.Sub || device == "" || l.device != device {
+	if l == nil || l.sub != s.Sub || device == "" {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !take && l.device != device {
 		return nil
 	}
 	return l
 }
 
-// rejoin attaches page to the call on device, if there is one: a page
-// reloaded, or reconnecting. A page still attached is told the call moved,
-// and let go: its connection may be dead without the server knowing yet.
-func (ws *webServer) rejoin(s *session, page *pageLink, device string) *liveCall {
-	l := ws.find(s, device)
+// rejoin attaches page, on device, to the call s has going there: a page
+// reloaded, or reconnecting. With take, the call comes over from another of
+// their devices, and stays with this one. A page still attached is told the
+// call moved, and let go: its connection may be dead without the server
+// knowing yet.
+func (ws *webServer) rejoin(s *session, page *pageLink, device string, take bool) *liveCall {
+	l := ws.find(s, device, take)
 	if l == nil {
 		return nil
 	}
@@ -130,15 +139,24 @@ func (ws *webServer) rejoin(s *session, page *pageLink, device string) *liveCall
 		l.mu.Unlock()
 		return nil
 	}
+	moved := "moved to another window"
+	if l.device != device {
+		moved = "moved to another device"
+		l.device = device
+	}
 	old := l.page
 	l.page = page
 	l.bridge.attached.Store(true)
 	l.mu.Unlock()
 	if old != nil && old != page {
-		old.send(map[string]string{"type": "state", "state": "ended", "detail": "moved to another window"})
+		old.send(map[string]string{"type": "state", "state": "ended", "detail": moved})
 		old.close()
 	}
-	log.Printf("web: %s's page rejoined the call", s.Name)
+	if moved == "moved to another device" {
+		log.Printf("web: %s moved the call to another device", s.Name)
+	} else {
+		log.Printf("web: %s's page rejoined the call", s.Name)
+	}
 	return l
 }
 
@@ -156,10 +174,12 @@ func (l *liveCall) current() map[string]any {
 	return v
 }
 
-// currentCall tells a page that has just loaded whether its browser has a
-// call going (?device=ID), so it can rejoin it.
+// currentCall tells a page whether its browser has a call going
+// (?device=ID), so it can rejoin it; with take=1, whether its user has one
+// on any device, to move here.
 func (ws *webServer) currentCall(w http.ResponseWriter, r *http.Request, s *session) {
-	l := ws.find(s, r.URL.Query().Get("device"))
+	q := r.URL.Query()
+	l := ws.find(s, q.Get("device"), q.Get("take") == "1")
 	if l == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -179,6 +199,7 @@ type callCommand struct {
 	Offer  string `json:"offer"`  // with dial, answer or resume: the browser's WebRTC offer
 	Media  string `json:"media"`  // "webrtc": never fall back to the WebSocket
 	Device string `json:"device"` // the browser's own ID, kept across reloads
+	Take   bool   `json:"take"`   // with resume: move the call here from another of the user's devices
 }
 
 // call connects a page to a call over a WebSocket: JSON commands and events
@@ -203,7 +224,14 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 		default:
 		}
 	}
-	page := &pageLink{send: send, close: func() { conn.Close() }}
+	// Letting a page go, the writer first sends what it was told: why.
+	bye := make(chan struct{}, 1)
+	page := &pageLink{send: send, close: func() {
+		select {
+		case bye <- struct{}{}:
+		default:
+		}
+	}}
 
 	// connectRTC sets up WebRTC audio for the call, replacing any link it
 	// had, if the browser offered it.
@@ -239,6 +267,14 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 		for {
 			select {
 			case <-done:
+				return
+			case <-bye:
+				for len(events) > 0 {
+					if conn.WriteText(<-events) != nil {
+						break
+					}
+				}
+				conn.Close()
 				return
 			case b := <-audioFrom:
 				out = b.out
@@ -283,7 +319,8 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			var dialErr error
 			ws.phone.do(func() {
 				if l.call, dialErr = ws.phone.dial(cmd.Number, bridge, l.notify); l.call != nil {
-					l.call.user = s.Name
+					l.call.user, l.call.sub = s.Name, s.Sub
+					ws.phone.publish()
 				}
 			})
 			if dialErr != nil {
@@ -309,7 +346,12 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			audioFrom <- bridge
 			connectRTC(l, cmd.Offer)
 			var err error
-			ws.phone.do(func() { l.call, err = ws.phone.pickUp(bridge, l.notify, s.Name) })
+			ws.phone.do(func() {
+				if l.call, err = ws.phone.pickUp(bridge, l.notify, s.Name); l.call != nil {
+					l.call.sub = s.Sub
+					ws.phone.publish()
+				}
+			})
 			if err != nil {
 				l.end()
 				send(map[string]string{"type": "state", "state": "ended", "detail": err.Error()})
@@ -320,7 +362,7 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			if lc != nil {
 				continue
 			}
-			l := ws.rejoin(s, page, cmd.Device)
+			l := ws.rejoin(s, page, cmd.Device, cmd.Take)
 			if l == nil {
 				send(map[string]string{"type": "state", "state": "ended", "detail": "the call has ended"})
 				continue

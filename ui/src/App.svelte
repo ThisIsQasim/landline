@@ -5,7 +5,7 @@
   import { call, answerCall, rejoinCall, preferMedia, useMic, useSpeaker } from "./lib/call.svelte.js";
   import { devices, canPickSpeaker, listDevices, nameDevices } from "./lib/devices.svelte.js";
   import { line, watchLine, stopWatching, startRingtone, stopRingtone } from "./lib/line.svelte.js";
-  import { since } from "./lib/format.js";
+  import { since, duration } from "./lib/format.js";
   import { contacts, who, loadContacts, forgetContacts, importContacts, clearContacts, disconnectShortcut } from "./lib/contacts.svelte.js";
   import { unread, refreshUnread, badge } from "./lib/unread.svelte.js";
   import { push, checkPush, setPush, stopPush, clearNotifications } from "./lib/push.svelte.js";
@@ -20,6 +20,7 @@
   let updateReady = $state(false);
   let updateSW;
   let wide = $state(false); // room for all three at once: columns instead of tabs
+  let dockHeight = $state(0); // the tabs and any banners over them, which the page keeps clear of
 
   // On a call through the phone's receiver, holding it to your ear turns it
   // sideways: the screen then goes black, which an OLED screen shows as off,
@@ -77,6 +78,29 @@
   // An incoming call rings on this page unless it's already on a call.
   const ringing = $derived(view === "app" && line.state === "ringing" && !call.active);
   const onVoicemail = $derived(view === "app" && line.state === "voicemail" && !call.active);
+  // Someone, on another page, is on a call, which ties the line up.
+  const inUse = $derived(view === "app" && call.checked && !call.active && (line.state === "answered" || line.state === "calling"));
+  // "On a call · Ann · 4:12", or "Calling · Ann" until it's answered.
+  const inUseText = $derived(
+    [line.talk ? "On a call" : "Calling", line.number && who(line.number), line.talk && duration(Math.max(0, now - line.talk) / 1000)]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!inUse || !line.talk) return;
+    now = Date.now();
+    const t = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+
+  // The page never reloads on a call, or while it may still find one of its
+  // own to take up again; nor while one is ringing.
+  const canReload = $derived(view === "signin" || (view === "app" && call.checked && !call.active && !ringing));
+  let reloadWanted = $state(false);
+  $effect(() => {
+    if (reloadWanted && canReload) location.reload();
+  });
 
   // Whether calls can work: this page reaches the server, and the server's
   // line is registered.
@@ -192,7 +216,7 @@
 
   // A new version loads by itself, once there's no call to cut off.
   $effect(() => {
-    if (updateReady && !call.active && !ringing) updateSW(true);
+    if (updateReady && canReload) updateSW(true);
   });
 
   // A deploy or a change to the server's settings restarts it, and the line
@@ -210,7 +234,7 @@
     seenStart = s;
   });
   $effect(() => {
-    if (restarted && !call.active && !ringing) untrack(reloadForServer);
+    if (restarted && canReload) untrack(reloadForServer);
   });
 
   async function reloadForServer() {
@@ -218,13 +242,19 @@
     await swReg?.update().catch(() => {});
     // A new version on its way reloads the page itself once it's ready.
     if (swReg?.installing || swReg?.waiting) return;
-    location.reload();
+    reloadWanted = true;
   }
 
   function answer() {
     stopRingtone();
     select("dialer");
     answerCall(line.number);
+  }
+
+  // Brings the user's call over from their other device.
+  function moveHere() {
+    rejoinCall(true);
+    select("dialer");
   }
 
   function callBack(number) {
@@ -236,6 +266,8 @@
   onMount(async () => {
     updateSW = registerSW({
       onNeedRefresh: () => (updateReady = true),
+      // Another page put the new version in: this one loads it when it can.
+      onNeedReload: () => (reloadWanted = true),
       onRegisteredSW: (_url, reg) => (swReg = reg),
     });
     const mq = matchMedia("(min-width: 1100px)");
@@ -410,7 +442,7 @@
     </section>
   </main>
 {:else}
-  <main class:has-tabs={view === "app"} class:fill={view === "app" && (tab === "dialer" || ringing)}>
+  <main class:has-tabs={view === "app"} class:fill={view === "app" && (tab === "dialer" || ringing)} style:--dock={dockHeight ? dockHeight + "px" : null}>
     {#if view === "signin"}
       <section class="center">
         <div class="card narrow">
@@ -433,8 +465,8 @@
   </main>
 {/if}
 
-{#if view === "app" && (!wide || health === "down" || health === "offline" || onVoicemail)}
-  <div class="dock">
+{#if view === "app" && (!wide || health === "down" || health === "offline" || onVoicemail || inUse)}
+  <div class="dock" bind:offsetHeight={dockHeight}>
     {#if health === "down"}
       <div class="banner problem">
         <span><strong>Line down</strong> since {since(line.since)}. Calls can't come in or go out.</span>
@@ -448,6 +480,16 @@
       <div class="banner onvoicemail">
         <span>{who(line.number)} is on the voicemail</span>
         <button class="link" onclick={answer}>Pick up</button>
+      </div>
+    {/if}
+    {#if inUse && line.mine}
+      <button class="banner oncall" onclick={moveHere}>
+        <span>{inUseText}</span>
+        <span>Move here</span>
+      </button>
+    {:else if inUse}
+      <div class="banner" role="status">
+        <span>{line.user || "Someone"} is {inUseText[0].toLowerCase() + inUseText.slice(1)}</span>
       </div>
     {/if}
     {#if !wide}

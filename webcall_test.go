@@ -123,16 +123,16 @@ func TestRejoinCall(t *testing.T) {
 	if code, _ := current(bob, "phone"); code != http.StatusNoContent {
 		t.Fatalf("Bob sees Ann's call: %d", code)
 	}
-	if ws.rejoin(bob, newFakePage().link, "phone") != nil {
+	if ws.rejoin(bob, newFakePage().link, "phone", false) != nil {
 		t.Fatal("Bob rejoined Ann's call")
 	}
 	if code, _ := current(ann, "laptop"); code != http.StatusNoContent {
 		t.Fatalf("Ann's laptop sees her phone's call: %d", code)
 	}
-	if ws.rejoin(ann, newFakePage().link, "laptop") != nil {
+	if ws.rejoin(ann, newFakePage().link, "laptop", false) != nil {
 		t.Fatal("Ann's laptop took her phone's call")
 	}
-	if ws.rejoin(ann, newFakePage().link, "") != nil {
+	if ws.rejoin(ann, newFakePage().link, "", false) != nil {
 		t.Fatal("a page with no device ID rejoined")
 	}
 	code, cur := current(ann, "phone")
@@ -145,11 +145,11 @@ func TestRejoinCall(t *testing.T) {
 
 	// A reloaded page rejoins; then another window of the same browser.
 	second := newFakePage()
-	if ws.rejoin(ann, second.link, "phone") != l || !l.bridge.attached.Load() {
+	if ws.rejoin(ann, second.link, "phone", false) != l || !l.bridge.attached.Load() {
 		t.Fatal("couldn't rejoin")
 	}
 	third := newFakePage()
-	if ws.rejoin(ann, third.link, "phone") != l {
+	if ws.rejoin(ann, third.link, "phone", false) != l {
 		t.Fatal("another window couldn't take the call over")
 	}
 	if got := second.last(); got["state"] != "ended" || got["detail"] != "moved to another window" || !second.closed {
@@ -164,12 +164,41 @@ func TestRejoinCall(t *testing.T) {
 		t.Fatalf("new page told %v", got)
 	}
 
+	// Ann moves the call to her laptop. Bob can't take it; the phone is told
+	// it moved, and can only take it back.
+	if code, _ := current(bob, "laptop&take=1"); code != http.StatusNoContent {
+		t.Fatalf("Bob sees Ann's call to take: %d", code)
+	}
+	if ws.rejoin(bob, newFakePage().link, "laptop", true) != nil {
+		t.Fatal("Bob took Ann's call")
+	}
+	if code, _ := current(ann, "laptop&take=1"); code != http.StatusOK {
+		t.Fatalf("Ann's laptop can't see her call to take: %d", code)
+	}
+	laptop := newFakePage()
+	if ws.rejoin(ann, laptop.link, "laptop", true) != l {
+		t.Fatal("Ann couldn't move the call to her laptop")
+	}
+	if got := third.last(); got["detail"] != "moved to another device" || !third.closed {
+		t.Fatalf("the phone was told %v, closed %v", got, third.closed)
+	}
+	if ws.rejoin(ann, newFakePage().link, "phone", false) != nil {
+		t.Fatal("the phone rejoined a call that moved off it")
+	}
+	if code, _ := current(ann, "laptop"); code != http.StatusOK {
+		t.Fatalf("the laptop can't rejoin its call after a reload: %d", code)
+	}
+	l.notify("connected", "")
+	if got := laptop.last(); got["state"] != "connected" {
+		t.Fatalf("laptop told %v", got)
+	}
+
 	// Once the call ends, there's nothing to come back to.
 	l.notify("ended", "hung up")
 	if code, _ := current(ann, "phone"); code != http.StatusNoContent {
 		t.Fatalf("ended call still current: %d", code)
 	}
-	if ws.rejoin(ann, newFakePage().link, "phone") != nil {
+	if ws.rejoin(ann, newFakePage().link, "phone", false) != nil {
 		t.Fatal("rejoined an ended call")
 	}
 }

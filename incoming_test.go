@@ -78,7 +78,7 @@ func TestAnswerFromWeb(t *testing.T) {
 	if len(events) != 1 || events[0] != "connected" {
 		t.Fatalf("events %v", events)
 	}
-	if s := p.lineNow(); s.State != "answered" || s.User != "Ann" {
+	if s := p.lineNow(); s.State != "answered" || s.User != "Ann" || time.Since(time.UnixMilli(s.Talk)) > time.Second {
 		t.Fatalf("line %+v", s)
 	}
 	if _, err := p.pickUp(newBridge(), nil, "Bob"); err == nil || !strings.Contains(err.Error(), "Ann already answered") {
@@ -109,6 +109,10 @@ func TestTakeOverFromVoicemail(t *testing.T) {
 	c.media.mu.Unlock()
 	if flow != Flow(b) {
 		t.Fatalf("media still plays %T", flow)
+	}
+	// The talk starts when Ann picks up, not when the voicemail answered.
+	if s := p.lineNow(); s.State != "answered" || s.Talk != c.talkAt.UnixMilli() || c.talkAt.Before(c.connectedAt) {
+		t.Fatalf("line %+v", s)
 	}
 	c.stopAudio() // must not save the voicemail's half-recorded message
 	if vm.saved != "" {
@@ -299,5 +303,23 @@ func TestLineHeartbeat(t *testing.T) {
 	}
 	if code := alive(id, ui.URL); code != http.StatusNotFound {
 		t.Fatalf("heartbeat for a closed stream: %d, want 404", code)
+	}
+}
+
+// Open pages see a call placed from the web too: who's on it, and since when.
+func TestLineShowsOutgoingCall(t *testing.T) {
+	p := &Phone{registered: true}
+	c := &Call{outgoing: true, state: "calling", callID: "out@x", number: "03000000123", user: "Ann", sub: "ann"}
+	p.call = c
+	if s := p.lineNow(); s.State != "calling" || s.Number != "03000000123" || s.User != "Ann" || s.Sub != "ann" || s.ID != "out@x" || s.Talk != 0 {
+		t.Fatalf("calling: %+v", s)
+	}
+	c.state, c.connectedAt = "active", time.Now()
+	if s := p.lineNow(); s.State != "calling" || s.Talk != c.connectedAt.UnixMilli() {
+		t.Fatalf("connected: %+v", s)
+	}
+	c.state = "ended"
+	if s := p.lineNow(); s.State != "idle" || s.User != "" || s.Talk != 0 {
+		t.Fatalf("ended: %+v", s)
 	}
 }

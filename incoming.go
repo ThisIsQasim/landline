@@ -18,14 +18,17 @@ import (
 var browserRing = 20 * time.Second
 
 // lineState is what open pages are told about the line: whether it's
-// registered, and the incoming call.
+// registered, and the call on it.
 type lineState struct {
 	ID     string `json:"id,omitempty"` // tells calls apart
-	State  string `json:"state"`        // idle, ringing, voicemail, answered
+	State  string `json:"state"`        // idle, ringing, voicemail, answered, calling (out)
 	Number string `json:"number,omitempty"`
-	User   string `json:"user,omitempty"`  // who answered
+	User   string `json:"user,omitempty"`  // who answered, or placed the call
+	Sub    string `json:"-"`               // their account
+	Mine   bool   `json:"mine,omitempty"`  // the call is the page's own user's: set per page
 	SIP    string `json:"sip,omitempty"`   // registered or down
 	Since  int64  `json:"since,omitempty"` // when SIP last changed, Unix ms
+	Talk   int64  `json:"talk,omitempty"`  // when the call was answered, Unix ms
 	Log    int64  `json:"log,omitempty"`   // the newest call log entry
 }
 
@@ -38,7 +41,14 @@ func (p *Phone) lineNow() lineState {
 		s.Since = p.regSince.UnixMilli()
 	}
 	c := p.call
-	if c == nil || c.outgoing || c.state == "ended" {
+	if c == nil || c.state == "ended" {
+		return s
+	}
+	if c.outgoing {
+		s.ID, s.State, s.Number, s.User, s.Sub = c.callID, "calling", c.number, c.user, c.sub
+		if !c.connectedAt.IsZero() {
+			s.Talk = c.connectedAt.UnixMilli()
+		}
 		return s
 	}
 	s.ID, s.Number = c.callID, callerNumber(c.caller)
@@ -46,7 +56,9 @@ func (p *Phone) lineNow() lineState {
 	case c.state == "ringing":
 		s.State = "ringing"
 	case c.user != "":
-		s.State, s.User = "answered", c.user
+		// Picked up from the voicemail, the talk starts then, not when the
+		// voicemail answered.
+		s.State, s.User, s.Sub, s.Talk = "answered", c.user, c.sub, c.talkAt.UnixMilli()
 	default:
 		s.State = "voicemail"
 	}
@@ -120,7 +132,7 @@ func (p *Phone) pickUp(flow Flow, notify func(state, detail string), user string
 		c.flow = flow
 		log.Printf("web: %s took the call over from the voicemail", user)
 	}
-	c.user, c.notify = user, notify
+	c.user, c.notify, c.talkAt = user, notify, time.Now()
 	c.report("connected", "")
 	p.publish()
 	return c, nil

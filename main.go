@@ -49,9 +49,11 @@ type Call struct {
 	caller      string       // best caller URI for naming recordings
 	started     time.Time    // for the call log
 	connectedAt time.Time
-	endDetail   string // why the call ended, from the first "ended" report
-	number      string // outgoing: the number dialled
-	user        string // outgoing: who placed the call
+	talkAt      time.Time // incoming: when a web user picked up
+	endDetail   string    // why the call ended, from the first "ended" report
+	number      string    // outgoing: the number dialled
+	user        string    // who placed the call, or answered it from the web
+	sub         string    // their account, which alone can move the call between devices
 
 	// Dialog, for requests we send within the call (BYE, PRACK, ACK).
 	local  string   // our From header value, with our tag
