@@ -181,7 +181,7 @@
 
   // Registering the line again from Preferences.
   let reg = $state(""); // "", working, done or failed
-  const regLabel = { "": "Register again", working: "Registering…", done: "Registered", failed: "Couldn't register" };
+  const regNote = { working: "Registering…", done: "Registered", failed: "Couldn't register" };
   let regReset;
   async function reregister() {
     reg = "working";
@@ -357,12 +357,12 @@
           <span><span class="dot {health}" aria-hidden="true"></span>{lineLabel[health]}</span>
           {#if line.since && (health === "ready" || health === "down")}<span class="value">since {since(line.since)}</span>{/if}
         </div>
+        <button class="row action" onclick={reregister} disabled={reg === "working"}>
+          <span>Register again</span>
+          {#if reg}<span class="value" class:failed={reg === "failed"}>{regNote[reg]}</span>{/if}
+        </button>
         <div class="row"><span>Server</span><span class="value">{linkLabel[line.link]}</span></div>
-        <div class="row"><span>{call.active ? "Call audio" : "Last call"}</span><span class="value">{audioLabel}</span></div>
-        <div class="row">
-          <button class="action" class:failed={reg === "failed"} onclick={reregister} disabled={reg === "working"}>{regLabel[reg]}</button>
-          <button class="action" onclick={() => location.reload()}>Reload</button>
-        </div>
+        <button class="row action" onclick={() => location.reload()}>Reload</button>
       </div>
     </section>
     <section class="group" aria-labelledby="prefs-device">
@@ -416,6 +416,7 @@
             {/each}
           </div>
         </fieldset>
+        <div class="row"><span>{call.active ? "Call audio" : "Last call"}</span><span class="value">{audioLabel}</span></div>
       </div>
     </section>
     <section class="group" aria-labelledby="prefs-contacts">
