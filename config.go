@@ -56,6 +56,10 @@ var (
 	maxRecording = 5 * time.Minute
 	minRecording = time.Second // shorter recordings aren't saved
 	pinTimeout   = 15 * time.Second
+
+	// Posted to when SIP registration fails or a connected call gets no
+	// audio. Empty disables it.
+	healWebhook string
 )
 
 func loadConfig() {
@@ -87,6 +91,8 @@ func loadConfig() {
 	envDuration("MAX_RECORDING", &maxRecording)
 	envDuration("MIN_RECORDING", &minRecording)
 	envDuration("PIN_TIMEOUT", &pinTimeout)
+
+	envString("HEAL_WEBHOOK", &healWebhook)
 
 	envString("PUBLIC_URL", &publicURL)
 	if publicURL != "" {

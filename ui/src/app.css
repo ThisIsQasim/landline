@@ -102,11 +102,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .prefs .dot.down { background: var(--red); }
 .prefs .dot.offline { background: var(--amber); }
 /* Rows that do something: blue, red for the ones that take something away. */
-.prefs .action { color: var(--accent); cursor: pointer; }
+.prefs .action { background: none; border: 0; color: var(--accent); cursor: pointer; }
 .prefs .action.danger { color: var(--red); }
 .prefs .action.failed { color: var(--red); }
 .prefs .action:disabled, .prefs .action.busy { color: var(--muted); cursor: default; }
 .prefs .action.center { justify-content: center; }
+/* An .action beside another in a .row, rather than being the whole row
+   itself (which already gets the row's own padding). */
+.prefs .row .action { padding: 4px 0; }
 .prefs label.action:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .prefs .action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (hover: hover) { .prefs .action:not(:disabled):hover { background: var(--key); } }

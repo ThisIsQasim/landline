@@ -359,7 +359,10 @@
         </div>
         <div class="row"><span>Server</span><span class="value">{linkLabel[line.link]}</span></div>
         <div class="row"><span>{call.active ? "Call audio" : "Last call"}</span><span class="value">{audioLabel}</span></div>
-        <button class="row action" class:failed={reg === "failed"} onclick={reregister} disabled={reg === "working"}>{regLabel[reg]}</button>
+        <div class="row">
+          <button class="action" class:failed={reg === "failed"} onclick={reregister} disabled={reg === "working"}>{regLabel[reg]}</button>
+          <button class="action" onclick={() => location.reload()}>Reload</button>
+        </div>
       </div>
     </section>
     <section class="group" aria-labelledby="prefs-device">
@@ -476,6 +479,7 @@
   {:else if health === "offline"}
     <div class="banner problem offline">
       <span><strong>Can't reach the server.</strong> Reconnecting…</span>
+      <button class="link" onclick={() => location.reload()}>Reload</button>
     </div>
   {/if}
   {#if onVoicemail}

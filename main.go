@@ -28,32 +28,33 @@ type inbound struct {
 // Outgoing states: calling (INVITE sent), early (ringing or early media),
 // active, ended.
 type Call struct {
-	invite      *Msg
-	addr        *net.UDPAddr
-	callID      string
-	tag         string
-	state       string
-	lastResp    string
-	answerAt    time.Time
-	retransAt   time.Time
-	retransStep time.Duration
-	ackDeadline time.Time
-	cleanupAt   time.Time
-	offer       *sdpOffer
-	pt          int
-	sessID      string
-	localSDP    string
-	media       *Media
-	rtp         *net.UDPConn // outgoing: the audio socket our offer names, until media takes it
-	cseq        int          // our last CSeq in this dialog
-	caller      string       // best caller URI for naming recordings
-	started     time.Time    // for the call log
-	connectedAt time.Time
-	talkAt      time.Time // incoming: when a web user picked up
-	endDetail   string    // why the call ended, from the first "ended" report
-	number      string    // outgoing: the number dialled
-	user        string    // who placed the call, or answered it from the web
-	sub         string    // their account, which alone can move the call between devices
+	invite       *Msg
+	addr         *net.UDPAddr
+	callID       string
+	tag          string
+	state        string
+	lastResp     string
+	answerAt     time.Time
+	retransAt    time.Time
+	retransStep  time.Duration
+	ackDeadline  time.Time
+	cleanupAt    time.Time
+	offer        *sdpOffer
+	pt           int
+	sessID       string
+	localSDP     string
+	media        *Media
+	rtp          *net.UDPConn // outgoing: the audio socket our offer names, until media takes it
+	cseq         int          // our last CSeq in this dialog
+	caller       string       // best caller URI for naming recordings
+	started      time.Time    // for the call log
+	connectedAt  time.Time
+	audioAlerted bool      // HEAL_WEBHOOK already told this call has no audio
+	talkAt       time.Time // incoming: when a web user picked up
+	endDetail    string    // why the call ended, from the first "ended" report
+	number       string    // outgoing: the number dialled
+	user         string    // who placed the call, or answered it from the web
+	sub          string    // their account, which alone can move the call between devices
 
 	// Dialog, for requests we send within the call (BYE, PRACK, ACK).
 	local  string   // our From header value, with our tag
@@ -530,6 +531,11 @@ func (p *Phone) reject(c *Call, code int, reason string) {
 	c.cleanupAt = time.Now().Add(5 * time.Second)
 }
 
+// audioUnreachableAfter is how long a connected call can go without a
+// single RTP packet arriving before it's treated as a sign the audio path
+// (not just this one call) is broken, worth reporting to HEAL_WEBHOOK.
+const audioUnreachableAfter = 5 * time.Second
+
 // tick drives call timers: answering after the ring time, retransmitting
 // 200 OK until ACK, and cleaning up ended calls.
 func (p *Phone) tick() {
@@ -540,6 +546,11 @@ func (p *Phone) tick() {
 		return
 	}
 	now := time.Now()
+	if c.media != nil && !c.connectedAt.IsZero() && !c.audioAlerted &&
+		now.Sub(c.connectedAt) > audioUnreachableAfter && c.media.received.Load() == 0 {
+		c.audioAlerted = true
+		notifyHeal("no audio received on a connected call")
+	}
 	if c.outgoing {
 		p.tickOutgoing(c, now)
 	}
@@ -613,6 +624,7 @@ func (p *Phone) renew() bool {
 	} else {
 		log.Printf("registration failed, retrying in %s", regRetry)
 		p.regAt = time.Now().Add(regRetry)
+		notifyHeal("SIP registration failed")
 	}
 	p.setRegistered(ok)
 	return ok

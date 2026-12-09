@@ -1,3 +1,4 @@
+| `HEAL_WEBHOOK` | none | URL POSTed when SIP registration fails or a connected call gets no audio |
 # landline
 
 Voicemail for a landline IMS line. It registers the number and answers incoming calls after a short ring, and has a web app for messages and calls.
