@@ -456,7 +456,14 @@
 {/snippet}
 
 {#snippet account()}
-  <button class="account" aria-label="Preferences" title="Preferences" onclick={() => select("preferences")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm0 14a8 8 0 0 1-6.1-2.9 10 10 0 0 1 12.2 0A8 8 0 0 1 12 20z"/></svg></button>
+  <!-- Like the phone's Preferences tab, and the way back to Recents across
+       from it: the profile icon over your first name. -->
+  <button class="account" aria-label="Preferences" title="Preferences" onclick={() => select("preferences")}>
+    <span class="tab-like">
+      <span class="icon">{@render tabIcon("preferences")}</span>
+      <span class="name">{firstName || "Preferences"}</span>
+    </span>
+  </button>
 {/snippet}
 
 {#snippet tabButtons(list, current)}

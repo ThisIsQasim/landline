@@ -638,9 +638,12 @@ svg.handset, .recent .callback svg.handset { fill: currentColor; stroke: current
 /* No status bar to colour on a big screen. */
 body:has(.desk) .bar { display: none; }
 /* Preferences: a profile icon, at the end of the search. */
-.account { flex: none; display: grid; place-items: center; width: 41px; height: 41px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
-.account svg { width: 32px; height: 32px; fill: currentColor; }
-@media (hover: hover) { .account:hover { color: var(--text); } }
+.account { flex: none; margin: 0; padding: 4px 8px; border: 0; border-radius: 10px; background: none; color: var(--muted); }
+.account .tab-like { display: grid; justify-items: center; gap: 2px; font-size: 0.75rem; font-weight: 600; }
+.account .icon { display: grid; }
+.account svg { width: 24px; height: 24px; fill: currentColor; }
+.account .name { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .account:hover { background: var(--key); color: var(--text); } }
 .account:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk .page { min-height: 0; overflow-y: auto; max-width: none; margin: 0; padding: 20px 32px 32px; }
 .desk .page > :not(.banners) { max-width: 720px; margin-inline: auto; }
