@@ -20,6 +20,7 @@
   let updateStale = $state(false); // another page already put the new version in
   let updateSW;
   let refreshing = false; // the refresh bar was tapped: reload once the new version takes over
+  const updateBar = $derived((updateReady || updateStale) && canReload);
   let wide = $state(false); // room for the phone beside a page: no tabs
   let page = $state("recents"); // the page beside the phone, on a big screen
   let dockHeight = $state(0); // the tabs and any banners over them, which the page keeps clear of
@@ -488,10 +489,10 @@
 
 <!-- What's wrong with the line, or who else is using it. -->
 {#snippet banners()}
-  {#if updateReady || updateStale}
+  {#if updateBar}
     <div class="banner update" role="status">
       <span>A new version is ready.</span>
-      <button class="link" disabled={!canReload} onclick={refresh}>Refresh</button>
+      <button class="link" onclick={refresh}>Refresh</button>
     </div>
   {/if}
   {#if health === "down"}
@@ -531,7 +532,7 @@
   <!-- A big screen: the page, and the phone always in view beside it. -->
   <div class="desk">
     <main class="page">
-      {#if updateReady || updateStale || health === "down" || health === "offline" || onVoicemail || inUse}
+      {#if updateBar || health === "down" || health === "offline" || onVoicemail || inUse}
         <div class="banners">{@render banners()}</div>
       {/if}
       {#if page === "preferences"}
