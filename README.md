@@ -35,6 +35,7 @@ All settings come from the environment.
 | `MAX_RECORDING` | `5m` | Longest voicemail message |
 | `MIN_RECORDING` | `1s` | Shorter voicemail messages and call recordings aren't saved |
 | `PIN_TIMEOUT` | `15s` | Time allowed between PIN digits |
+| `SESSION_TTL` | `168h` | How long a web sign-in lasts, as a duration such as `24h` (Go has no day unit) |
 | `WEBRTC_PORT` | none | UDP port for WebRTC call audio; without it calls carry their audio over the WebSocket |
 | `WEBRTC_HOSTS` | none | Comma-separated addresses browsers can reach `WEBRTC_PORT` at, such as a LAN address |
 | `WEBRTC_STUN` | `stun.l.google.com:19302` | STUN server for finding the public address, which browsers are also offered; empty to skip |

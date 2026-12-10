@@ -41,6 +41,7 @@ var (
 	// provider must sign ID tokens with RS256). Everyone who can sign in may
 	// use it all: who can sign in is set by the provider's application bindings.
 	publicURL                    string
+	sessionTTL                   = 7 * 24 * time.Hour // how long a sign-in lasts
 	httpPort                     = 8080
 	oidcIssuer, oidcClientID     string
 	oidcClientSecret, sessionKey string
@@ -101,6 +102,7 @@ func loadConfig() {
 		oidcClientID = mustEnv("OIDC_CLIENT_ID")
 		envString("OIDC_CLIENT_SECRET", &oidcClientSecret) // empty: a public client, PKCE only
 		sessionKey = mustEnv("SESSION_KEY")
+		envDuration("SESSION_TTL", &sessionTTL)
 		if len(sessionKey) < 32 {
 			log.Fatal("SESSION_KEY must be at least 32 characters")
 		}

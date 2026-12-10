@@ -31,7 +31,6 @@ var webFiles embed.FS
 const (
 	sessionCookie = "landline_session"
 	loginCookie   = "landline_login"
-	sessionTTL    = 12 * time.Hour
 )
 
 type session struct {
