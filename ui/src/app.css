@@ -586,6 +586,8 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 .banner.onvoicemail { background: var(--accent); color: var(--accent-text); font-weight: 600; border-top: 0; }
 .banner.onvoicemail span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner.onvoicemail .link { color: inherit; text-decoration: underline; flex: none; }
+.banner.update { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.banner.update .link:disabled { opacity: .6; }
 .banner.problem { background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
 .banner.problem.offline { background: color-mix(in srgb, var(--amber) 12%, var(--surface)); }
 .banner.problem strong { font-weight: 650; }

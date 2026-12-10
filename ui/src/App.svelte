@@ -17,7 +17,9 @@
   let view = $state("loading"); // loading, signin, app
   let tab = $state("recents");
   let updateReady = $state(false);
+  let updateStale = $state(false); // another page already put the new version in
   let updateSW;
+  let refreshing = false; // the refresh bar was tapped: reload once the new version takes over
   let wide = $state(false); // room for the phone beside a page: no tabs
   let page = $state("recents"); // the page beside the phone, on a big screen
   let dockHeight = $state(0); // the tabs and any banners over them, which the page keeps clear of
@@ -210,9 +212,16 @@
     if (view === "app") untrack(refreshUnread);
   });
 
-  // A new version loads by itself, once there's no call to cut off.
+  function refresh() {
+    refreshing = true;
+    if (updateReady) updateSW(true);
+    else location.reload();
+  }
+
+  // A new version waits behind the refresh bar. On the sign-in page, where
+  // there is no bar, it loads by itself.
   $effect(() => {
-    if (updateReady && canReload) updateSW(true);
+    if (updateReady && view === "signin") updateSW(true);
   });
 
   // A deploy or a change to the server's settings restarts it, and the line
@@ -236,7 +245,7 @@
   async function reloadForServer() {
     restarted = false;
     await swReg?.update().catch(() => {});
-    // A new version on its way reloads the page itself once it's ready.
+    // A new version on its way shows the refresh bar once it's ready.
     if (swReg?.installing || swReg?.waiting) return;
     reloadWanted = true;
   }
@@ -262,8 +271,7 @@
   onMount(async () => {
     updateSW = registerSW({
       onNeedRefresh: () => (updateReady = true),
-      // Another page put the new version in: this one loads it when it can.
-      onNeedReload: () => (reloadWanted = true),
+      onNeedReload: () => (refreshing ? location.reload() : (updateStale = true)),
       onRegisteredSW: (_url, reg) => (swReg = reg),
     });
     const mq = matchMedia("(min-width: 900px)");
@@ -480,6 +488,12 @@
 
 <!-- What's wrong with the line, or who else is using it. -->
 {#snippet banners()}
+  {#if updateReady || updateStale}
+    <div class="banner update" role="status">
+      <span>A new version is ready.</span>
+      <button class="link" disabled={!canReload} onclick={refresh}>Refresh</button>
+    </div>
+  {/if}
   {#if health === "down"}
     <div class="banner problem">
       <span><strong>Line down</strong> since {since(line.since)}. Calls can't come in or go out.</span>
@@ -517,7 +531,7 @@
   <!-- A big screen: the page, and the phone always in view beside it. -->
   <div class="desk">
     <main class="page">
-      {#if health === "down" || health === "offline" || onVoicemail || inUse}
+      {#if updateReady || updateStale || health === "down" || health === "offline" || onVoicemail || inUse}
         <div class="banners">{@render banners()}</div>
       {/if}
       {#if page === "preferences"}
