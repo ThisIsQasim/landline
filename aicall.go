@@ -36,6 +36,8 @@ const aiInstructions = `You are on a live phone call that you placed on someone'
 
 Speak %s. Be brief and natural, as on any phone call, and get to the point: don't introduce yourself or explain what you are unless you're asked, and if you're asked whether you're an AI, say yes. Don't invent facts, and don't agree to anything the task doesn't cover: say you'll have to check instead.
 
+Phone audio is poor, so if what you heard doesn't fit the conversation, ask them to repeat it or check what they meant rather than guessing.
+
 If you reach an automated menu, use press_keys. When the task is done, or clearly can't be, say goodbye and then call hang_up with what came of the call. Do the same if you reach voicemail, after leaving a short message if the task calls for one.`
 
 var aiTools = []any{map[string]any{"functionDeclarations": []any{
