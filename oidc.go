@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/hmac"
@@ -338,4 +339,55 @@ func unsign(key []byte, s string, v any) error {
 		return errors.New("bad signature")
 	}
 	return json.Unmarshal(payload, v)
+}
+
+// verifyAccess checks a JWT access token that the provider issued to this
+// client, for an API request. It must be RS256: the client is public, so it
+// has no secret to sign with.
+func (o *oidcProvider) verifyAccess(ctx context.Context, raw string) (*idClaims, error) {
+	d, err := o.discovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("not a JWT")
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+		Kid string `json:"kid"`
+	}
+	if err := decodeSegment(parts[0], &hdr); err != nil {
+		return nil, err
+	}
+	if hdr.Alg != "RS256" {
+		return nil, fmt.Errorf("unsupported algorithm %q: give the provider an RS256 signing key", hdr.Alg)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, errors.New("malformed signature")
+	}
+	key, err := o.key(ctx, d, hdr.Kid)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig) != nil {
+		return nil, errors.New("bad signature")
+	}
+	var c idClaims
+	if err := decodeSegment(parts[1], &c); err != nil {
+		return nil, err
+	}
+	switch {
+	case c.Iss != cmp.Or(d.Issuer, o.issuer):
+		return nil, fmt.Errorf("issuer %q", c.Iss)
+	case !contains(c.Aud, o.clientID):
+		return nil, errors.New("token is for another client")
+	case time.Now().After(time.Unix(c.Exp, 0)):
+		return nil, errors.New("token expired")
+	case c.Sub == "":
+		return nil, errors.New("token has no subject")
+	}
+	return &c, nil
 }

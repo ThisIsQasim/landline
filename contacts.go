@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -56,6 +57,7 @@ func initContacts(d *sql.DB) error {
 			number TEXT NOT NULL,
 			label  TEXT NOT NULL DEFAULT '',
 			org    TEXT NOT NULL DEFAULT '',
+			related TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (user, key)
 		);
 		CREATE TABLE IF NOT EXISTS contact_links (
@@ -67,8 +69,8 @@ func initContacts(d *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	// Tables from before numbers had labels and companies.
-	for _, col := range []string{"label", "org"} {
+	// Tables from before numbers had labels, companies and related people.
+	for _, col := range []string{"label", "org", "related"} {
 		var n int
 		if err := d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('contacts') WHERE name = ?`, col).Scan(&n); err != nil {
 			return err
@@ -153,7 +155,12 @@ type contact struct {
 	Number string `json:"number"`
 	Label  string `json:"label,omitempty"` // mobile, home, work, or the person's own
 	Org    string `json:"org,omitempty"`   // the company, when the card has a name too
+	// The card's related people, a "relationship: name" line each.
+	Related string `json:"-"`
 }
+
+// cardRelated is a related name on a card, labelled by its group's X-ABLabel.
+type cardRelated struct{ group, name string }
 
 // cardTel is a card's phone number with what labels it: its TYPE
 // parameters, or the X-ABLabel of its group (item1.TEL, item1.X-ABLabel), as
@@ -171,6 +178,7 @@ func parseVCards(r io.Reader, add func(contact)) error {
 	var (
 		name, n, org string
 		tels         []cardTel
+		related      []cardRelated
 		labels       map[string]string // by group
 		inCard       bool
 		cur          strings.Builder
@@ -197,7 +205,7 @@ func parseVCards(r io.Reader, add func(contact)) error {
 		switch prop {
 		case "BEGIN":
 			if strings.EqualFold(value, "VCARD") {
-				inCard, name, n, org, tels, labels = true, "", "", "", nil, map[string]string{}
+				inCard, name, n, org, tels, related, labels = true, "", "", "", nil, nil, map[string]string{}
 			}
 		case "END":
 			if !strings.EqualFold(value, "VCARD") || !inCard {
@@ -217,12 +225,16 @@ func parseVCards(r io.Reader, add func(contact)) error {
 			if who == "" {
 				return
 			}
+			var relations []string
+			for _, r := range related {
+				relations = append(relations, cmp.Or(labels[r.group], "related")+": "+r.name)
+			}
 			for _, t := range tels {
 				label := telLabel(t.types)
 				if l := labels[t.group]; t.group != "" && l != "" {
 					label = l
 				}
-				add(contact{Name: who, Number: t.number, Label: label, Org: company})
+				add(contact{Name: who, Number: t.number, Label: label, Org: company, Related: strings.Join(relations, "\n")})
 			}
 		case "FN":
 			name = strings.TrimSpace(unescapeVCard(value))
@@ -238,6 +250,10 @@ func parseVCards(r io.Reader, add func(contact)) error {
 		case "TEL":
 			if t := strings.TrimSpace(strings.TrimPrefix(unescapeVCard(value), "tel:")); t != "" {
 				tels = append(tels, cardTel{number: t, group: group, types: telTypes(params[1:])})
+			}
+		case "X-ABRELATEDNAMES":
+			if v := strings.Join(strings.Fields(unescapeVCard(value)), " "); v != "" {
+				related = append(related, cardRelated{group: group, name: v})
 			}
 		case "X-ABLABEL":
 			if group != "" {
@@ -519,8 +535,8 @@ func saveContacts(d *sql.DB, user string, list []contact) (int, error) {
 			continue
 		}
 		name := clip(c.Name, 200)
-		res, err := tx.Exec(`INSERT OR IGNORE INTO contacts (user, key, name, number, label, org) VALUES (?, ?, ?, ?, ?, ?)`,
-			user, key, name, c.Number, clip(c.Label, 40), clip(c.Org, 200))
+		res, err := tx.Exec(`INSERT OR IGNORE INTO contacts (user, key, name, number, label, org, related) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			user, key, name, c.Number, clip(c.Label, 40), clip(c.Org, 200), clip(c.Related, 2000))
 		if err != nil {
 			return 0, err
 		}

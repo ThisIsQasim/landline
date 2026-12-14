@@ -232,6 +232,9 @@ func (p *Phone) onAnswered(c *Call, m *Msg) {
 	}
 	c.connectedAt = time.Now()
 	c.state = "active"
+	if c.recordFrom != "" {
+		c.media.Record(true, c.recordFrom, c.connectedAt)
+	}
 	c.report("connected", "")
 	log.Print("outgoing call connected")
 }

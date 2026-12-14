@@ -61,6 +61,13 @@ var (
 	// Posted to when SIP registration fails or a connected call gets no
 	// audio. Empty disables it.
 	healWebhook string
+
+	// Calls placed over MCP and talked on by Gemini Live, served at
+	// PUBLIC_URL/mcp when GEMINI_API_KEY and MCP_CLIENT_ID are set.
+	geminiKey, mcpIssuer, mcpClientID string
+	geminiModel                       = "gemini-4-live"
+	aiMaxCall                         = 5 * time.Minute
+	aiCallsPerDay                     = 20
 )
 
 func loadConfig() {
@@ -103,6 +110,13 @@ func loadConfig() {
 		envString("OIDC_CLIENT_SECRET", &oidcClientSecret) // empty: a public client, PKCE only
 		sessionKey = mustEnv("SESSION_KEY")
 		envDuration("SESSION_TTL", &sessionTTL)
+		envString("GEMINI_API_KEY", &geminiKey)
+		envString("GEMINI_MODEL", &geminiModel)
+		envString("MCP_CLIENT_ID", &mcpClientID)
+		mcpIssuer = oidcIssuer
+		envString("MCP_ISSUER", &mcpIssuer)
+		envDuration("AI_MAX_CALL", &aiMaxCall)
+		envInt("AI_CALLS_PER_DAY", &aiCallsPerDay)
 		if len(sessionKey) < 32 {
 			log.Fatal("SESSION_KEY must be at least 32 characters")
 		}

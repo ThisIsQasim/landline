@@ -1,4 +1,3 @@
-| `HEAL_WEBHOOK` | none | URL POSTed when SIP registration fails or a connected call gets no audio |
 # landline
 
 Voicemail for a landline IMS line. It registers the number and answers incoming calls after a short ring, and has a web app for messages and calls.
@@ -39,6 +38,13 @@ All settings come from the environment.
 | `WEBRTC_PORT` | none | UDP port for WebRTC call audio; without it calls carry their audio over the WebSocket |
 | `WEBRTC_HOSTS` | none | Comma-separated addresses browsers can reach `WEBRTC_PORT` at, such as a LAN address |
 | `WEBRTC_STUN` | `stun.l.google.com:19302` | STUN server for finding the public address, which browsers are also offered; empty to skip |
+| `HEAL_WEBHOOK` | none | URL POSTed when SIP registration fails or a connected call gets no audio |
+| `GEMINI_API_KEY` | none | Google Gemini API key, for calls placed over MCP |
+| `MCP_CLIENT_ID` | none | OIDC public client that MCP clients sign in as; with `GEMINI_API_KEY`, serves `/mcp` |
+| `MCP_ISSUER` | `OIDC_ISSUER` | Issuer of that client's access tokens |
+| `GEMINI_MODEL` | `gemini-4-live` | Gemini Live model |
+| `AI_MAX_CALL` | `5m` | Longest call Gemini talks on; keep under Gemini's 10-minute connection limit |
+| `AI_CALLS_PER_DAY` | `20` | Calls Gemini may place in 24 hours |
 
 With no PIN set, `*` does nothing.
 
@@ -68,6 +74,20 @@ To build the Shortcut, named Landline Contacts, in the Shortcuts app:
 6. **If** Contents of URL contains `not connected`: **Delete File** `Landline/token.txt`, so the next run connects again. **Otherwise, if** it doesn't contain `saved`: **Show Alert** with Contents of URL.
 
 Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run immediately, that runs it.
+
+## AI calls
+
+With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls that Gemini Live talks on. It has four tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and the task), `get_call` (status, transcript and outcome) and `end_call`.
+
+Gemini gets straight to the task without introducing itself, presses keys for automated menus and hangs up when done. These calls are recorded and listed in Recents like any other, and the call's audio goes to Google.
+
+Clients sign in with the OIDC provider. Give it a public client with PKCE, an RS256 signing key, the `offline_access` scope and the clients' redirect URIs, and set `MCP_CLIENT_ID` to its ID. Who may place calls is set by the provider's application bindings. In Claude Code:
+
+```
+claude mcp add --transport http --client-id <id> --callback-port 8765 landline https://landline.example.com/mcp
+```
+
+The redirect URI for that is `http://localhost:8765/callback`, and for claude.ai `https://claude.ai/api/mcp/auth_callback`.
 
 ## Build
 

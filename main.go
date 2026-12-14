@@ -53,6 +53,7 @@ type Call struct {
 	talkAt       time.Time // incoming: when a web user picked up
 	endDetail    string    // why the call ended, from the first "ended" report
 	number       string    // outgoing: the number dialled
+	recordFrom   string    // record from the answer, naming the files after this number
 	user         string    // who placed the call, or answered it from the web
 	sub          string    // their account, which alone can move the call between devices
 

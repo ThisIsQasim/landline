@@ -136,6 +136,9 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("POST /api/line/alive", ws.auth(ws.sameOrigin(ws.lineAlive)))
 	mux.HandleFunc("POST /api/line/register", ws.auth(ws.sameOrigin(ws.reregister)))
 	mux.HandleFunc("POST /api/line/voicemail", ws.auth(ws.sameOrigin(ws.toVoicemail)))
+	if geminiKey != "" && mcpClientID != "" && p != nil {
+		ws.mountMCP(mux, base)
+	}
 	return securityHeaders(mux)
 }
 
