@@ -1,6 +1,6 @@
 <script>
   import Handset from "./Handset.svelte";
-  import { call, startCall, hangup, sendKey, toggleRecord } from "./lib/call.svelte.js";
+  import { call, startCall, hangup, sendKey, toggleRecord, canRecord } from "./lib/call.svelte.js";
   import { formatNumber } from "./lib/format.js";
   import { who, nameOf, dialNumber } from "./lib/contacts.svelte.js";
   import ContactPicker from "./ContactPicker.svelte";
@@ -172,7 +172,7 @@
         <Handset />
       </div>
       <div class="incall-number">{who(call.dialed)}</div>
-      <div class="status" class:live={call.live} aria-live="polite">{call.status}{#if call.recording}<span class="rec"><span class="sr-only">, </span>REC</span>{/if}</div>
+      <div class="status" class:live={call.live} aria-live="polite">{call.status}{#if call.recording && call.connected}<span class="rec"><span class="sr-only">, </span>REC</span>{/if}</div>
     </div>
 
     {#if showKeys}
@@ -192,7 +192,7 @@
         <MuteButton />
       </div>
       <div class="end-row">
-        <button class="action record" class:on={call.recording} aria-pressed={call.recording} disabled={!call.connected} onclick={toggleRecord}>
+        <button class="action record" class:on={call.recording} aria-pressed={call.recording} disabled={!canRecord()} onclick={toggleRecord}>
           <span class="action-icon">
             {#if call.recording}
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>

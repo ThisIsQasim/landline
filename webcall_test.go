@@ -202,3 +202,43 @@ func TestRejoinCall(t *testing.T) {
 		t.Fatal("rejoined an ended call")
 	}
 }
+
+func TestRecordBeforeAnswer(t *testing.T) {
+	p := &Phone{cmds: make(chan func(), 16)}
+	go func() {
+		for f := range p.cmds {
+			f()
+		}
+	}()
+	defer close(p.cmds)
+	ws := &webServer{phone: p}
+	page := newFakePage()
+	l := ws.startLive(&session{Sub: "ann", Name: "Ann"}, page.link, newBridge(), "phone", "03000000123", false)
+
+	// An outgoing call still ringing: recording is set to begin on the answer.
+	out := &Call{outgoing: true, state: "early"}
+	p.call, l.call = out, out
+	l.record(true)
+	if out.recordFrom != "03000000123" {
+		t.Fatalf("recordFrom %q", out.recordFrom)
+	}
+	if got := page.last(); got["type"] != "recording" || got["on"] != "true" {
+		t.Fatalf("page told %v", got)
+	}
+	if cur := l.current(); cur["recording"] != true {
+		t.Fatalf("current %v", cur)
+	}
+	l.record(false)
+	if out.recordFrom != "" || page.last()["on"] != "false" {
+		t.Fatalf("still set to record: %q, page told %v", out.recordFrom, page.last())
+	}
+
+	// An incoming call not yet answered can't be set to record.
+	in := &Call{state: "ringing"}
+	p.call, l.call = in, in
+	before := len(page.sent)
+	l.record(true)
+	if in.recordFrom != "" || len(page.sent) != before {
+		t.Fatalf("incoming call set to record: %q, page told %v", in.recordFrom, page.last())
+	}
+}

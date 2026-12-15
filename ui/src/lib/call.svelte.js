@@ -9,6 +9,7 @@ export const call = $state({
   live: false,           // status shows a running call
   active: false,         // a call is being set up or is in progress
   connected: false,
+  incoming: false,       // an incoming call, which can only be recorded once answered
   elapsed: 0,            // seconds since connected
   dialed: "",            // the number this call is to
   phase: "",             // calling, ringing, connected
@@ -85,6 +86,7 @@ async function begin(number, command, opening) {
   call.connected = false;
   call.elapsed = 0;
   call.dialed = number;
+  call.incoming = command.type === "answer";
   call.phase = "calling";
   call.muted = false;
   call.keys = "";
@@ -324,6 +326,7 @@ export async function rejoinCall(take = false) {
     call.connected = false;
     call.elapsed = 0;
     call.dialed = c.number || "";
+    call.incoming = !!c.incoming;
     call.phase = "calling";
     call.muted = false;
     call.keys = "";
@@ -552,9 +555,15 @@ async function keepAwake() {
   }
 }
 
+// canRecord says whether recording can be toggled now: on a connected call,
+// or while an outgoing one rings, to begin recording once it's answered.
+export function canRecord() {
+  return call.connected || (call.active && !call.incoming);
+}
+
 // toggleRecord starts or stops recording the call; the server says when it has.
 export function toggleRecord() {
-  if (!call.connected || ws?.readyState !== WebSocket.OPEN) return;
+  if (!canRecord() || ws?.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "record", on: !call.recording }));
 }
 

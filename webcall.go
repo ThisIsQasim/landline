@@ -409,14 +409,25 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 	wg.Wait()
 }
 
-// record starts or stops recording the call, once it's connected, and
-// tells the page attached.
+// record starts or stops recording the call, and tells the page attached.
+// While an outgoing call still rings, it sets whether recording begins on
+// the answer.
 func (l *liveCall) record(on bool) {
 	call := l.call
 	ok := false
 	l.ws.phone.do(func() {
-		if l.ws.phone.call == call && (call.state == "active" || call.state == "answered") && call.media != nil {
+		if call == nil || l.ws.phone.call != call {
+			return
+		}
+		switch {
+		case (call.state == "active" || call.state == "answered") && call.media != nil:
 			call.media.Record(on, l.number, call.connectedAt)
+			ok = true
+		case call.outgoing && (call.state == "calling" || call.state == "early"):
+			call.recordFrom = ""
+			if on {
+				call.recordFrom = l.number
+			}
 			ok = true
 		}
 	})
