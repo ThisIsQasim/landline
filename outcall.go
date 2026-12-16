@@ -282,11 +282,12 @@ func (p *Phone) onFailed(c *Call, m *Msg) {
 	}
 }
 
-// Q.850 cause codes, as carried in a Reason header, in plain words.
+// Q.850 cause codes, as carried in a Reason header, in plain words. 16
+// (normal call clearing) is left out: networks send it with failures such
+// as an unanswered 480, where the SIP status says more.
 var q850 = map[int]string{
 	1:  "number does not exist",
 	3:  "number can't be reached",
-	16: "call ended",
 	17: "busy",
 	18: "no answer",
 	19: "no answer",

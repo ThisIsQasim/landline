@@ -82,12 +82,16 @@
   const onVoicemail = $derived(view === "app" && line.state === "voicemail" && !call.active);
   // Someone, on another page, is on a call, which ties the line up.
   const inUse = $derived(view === "app" && call.checked && !call.active && (line.state === "answered" || line.state === "calling"));
-  // "On a call · Ann · 4:12", or "Calling · Ann" until it's answered.
+  // "On a call · Ann · 4:12", or "Calling · Ann" until it's answered;
+  // "Picked up · Ann" when it's waiting for the user to join.
   const inUseText = $derived(
-    [line.talk ? "On a call" : "Calling", line.number && who(line.number), line.talk && duration(Math.max(0, now - line.talk) / 1000)]
+    [line.talk ? (line.who === "waiting" ? "Picked up" : "On a call") : "Calling", line.number && who(line.number), line.talk && duration(Math.max(0, now - line.talk) / 1000)]
       .filter(Boolean)
       .join(" · "),
   );
+  // The user's own call that Gemini has: joining it listens in.
+  const geminiHas = $derived(line.who === "gemini" || line.who === "screening");
+  const joinLabel = $derived(geminiHas ? "Listen in" : line.who === "waiting" ? "Join" : "Move here");
   let now = $state(Date.now());
   $effect(() => {
     if (!inUse || !line.talk) return;
@@ -513,8 +517,8 @@
   {/if}
   {#if inUse && line.mine}
     <button class="banner oncall" onclick={moveHere}>
-      <span>{inUseText}</span>
-      <span>Move here</span>
+      <span>{geminiHas ? "Gemini · " : ""}{inUseText}</span>
+      <span>{joinLabel}</span>
     </button>
   {:else if inUse}
     <div class="banner" role="status">

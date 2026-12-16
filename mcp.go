@@ -31,13 +31,14 @@ type mcpServer struct {
 	provider *oidcProvider
 
 	mu    sync.Mutex
-	calls []*aiCall // oldest first
+	calls []*placedCall // oldest first
 }
 
 type placeCallArgs struct {
 	To       string `json:"to" jsonschema:"a phone number, or the name of one of your contacts"`
-	Task     string `json:"task" jsonschema:"what the call is for, with everything needed to carry it out: who is being called, what to ask or say, names, times and limits on what may be agreed"`
-	Language string `json:"language,omitempty" jsonschema:"language to speak, such as Urdu"`
+	Mode     string `json:"mode,omitempty" jsonschema:"ai (the default): the voice AI carries out the task, and the user can listen in or take over from the Landline app. hand_over: no AI; once they answer, a hold message plays and the user is told to join in the app. screened_hand_over: the voice AI listens silently and gets through phone menus, then hands the call to the user once a real person is talking; it hangs up on voicemail without bothering the user"`
+	Task     string `json:"task,omitempty" jsonschema:"for ai: what the call is for, with everything needed to carry it out: who is being called, what to ask or say, names, times and limits on what may be agreed. For screened_hand_over: optional directions for getting through phone menus. Not used by hand_over"`
+	Language string `json:"language,omitempty" jsonschema:"for ai: language to speak, such as Urdu"`
 }
 
 type findContactsArgs struct {
@@ -58,8 +59,9 @@ type foundContacts struct {
 }
 
 type getCallArgs struct {
-	ID   string `json:"id"`
-	Wait int    `json:"wait_seconds,omitempty" jsonschema:"wait up to this many seconds (at most 50) for the call to end"`
+	ID    string `json:"id"`
+	Wait  int    `json:"wait_seconds,omitempty" jsonschema:"wait up to this many seconds (at most 50) for what until says"`
+	Until string `json:"until,omitempty" jsonschema:"what to wait for: ended (the default), or answered: picked up, or for screened_hand_over, picked up by a real person. Either returns once the call has ended"`
 }
 
 type endCallArgs struct {
@@ -69,14 +71,16 @@ type endCallArgs struct {
 func (ws *webServer) mountMCP(mux *http.ServeMux, base string) {
 	m := &mcpServer{phone: ws.phone, ws: ws, provider: newOIDC(mcpIssuer, mcpClientID, "", "")}
 	s := mcp.NewServer(&mcp.Implementation{Name: "landline", Version: "1.0.0"}, nil)
-	mcp.AddTool(s, &mcp.Tool{Name: "place_call", Description: "Call a phone number and have a voice AI carry out a task on it. " +
+	mcp.AddTool(s, &mcp.Tool{Name: "place_call", Description: "Call a phone number, and have a voice AI carry out a task on it, " +
+		"or ring them for the user to talk to in the Landline app (see mode). " +
 		"Returns at once with an ID: follow the call with get_call. This places a real phone call, and only one can be on the line at a time."},
 		tool(m.placeCall))
 	mcp.AddTool(s, &mcp.Tool{Name: "find_contacts", Description: "Search your contacts by name, company or relationship. " +
 		"Relations are listed on the card they belong to: to find who your brother is, search brother, read the related list " +
 		"on your own card, then search that name for their number."},
 		m.findContacts)
-	mcp.AddTool(s, &mcp.Tool{Name: "get_call", Description: "The status, transcript and outcome of a call placed with place_call."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_call", Description: "The status, transcript and outcome of a call placed with place_call, " +
+		"and for calls handed to the user, whether they've joined."},
 		tool(m.getCall))
 	mcp.AddTool(s, &mcp.Tool{Name: "end_call", Description: "Hang up a call placed with place_call."},
 		tool(m.endCall))
@@ -112,10 +116,10 @@ func (m *mcpServer) verify(ctx context.Context, token string, _ *http.Request) (
 }
 
 // tool adapts a handler to the SDK, giving it the signed-in person.
-func tool[A any](f func(ctx context.Context, who *auth.TokenInfo, args A) (aiReport, error)) mcp.ToolHandlerFor[A, aiReport] {
-	return func(ctx context.Context, req *mcp.CallToolRequest, args A) (*mcp.CallToolResult, aiReport, error) {
+func tool[A any](f func(ctx context.Context, who *auth.TokenInfo, args A) (callReport, error)) mcp.ToolHandlerFor[A, callReport] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, args A) (*mcp.CallToolResult, callReport, error) {
 		if req.Extra == nil || req.Extra.TokenInfo == nil {
-			return nil, aiReport{}, errors.New("not signed in")
+			return nil, callReport{}, errors.New("not signed in")
 		}
 		r, err := f(ctx, req.Extra.TokenInfo, args)
 		return nil, r, err
@@ -283,9 +287,16 @@ func takeAllowance() (refund func(), err error) {
 	}, nil
 }
 
-func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args placeCallArgs) (none aiReport, err error) {
-	if strings.TrimSpace(args.Task) == "" {
-		return none, errors.New("say what the call is for in task")
+func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args placeCallArgs) (none callReport, err error) {
+	mode := cmp.Or(args.Mode, modeAI)
+	switch mode {
+	case modeAI:
+		if strings.TrimSpace(args.Task) == "" {
+			return none, errors.New("say what the call is for in task")
+		}
+	case modeHandOver, modeScreened:
+	default:
+		return none, fmt.Errorf("mode %q is not one of %s, %s or %s", args.Mode, modeAI, modeHandOver, modeScreened)
 	}
 	number, name, err := resolve(who.UserID, args.To)
 	if err != nil {
@@ -296,74 +307,103 @@ func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args place
 	if busy {
 		return none, errors.New("another call is in progress")
 	}
-	refund, err := takeAllowance()
-	if err != nil {
-		return none, err
+	// Only calls Gemini is on count against the day's limit.
+	refund := func() {}
+	var a *aiCall
+	if mode != modeHandOver {
+		if refund, err = takeAllowance(); err != nil {
+			return none, err
+		}
+		if a, err = newAICall(args.Task, args.Language, mode == modeScreened); err != nil {
+			refund()
+			log.Printf("AI call: %v", err)
+			return none, err
+		}
+		a.phone = m.phone
 	}
-	a, err := newAICall(args.Task, args.Language)
-	if err != nil {
-		refund()
-		log.Printf("AI call: %v", err)
-		return none, err
-	}
-	a.sub, a.number, a.name, a.phone = who.UserID, number, name, m.phone
 	user, _ := who.Extra["name"].(string)
+	p := newPlaced(m.ws, mode, who.UserID, user, number, name, a)
 	m.phone.do(func() {
 		var c *Call
-		if c, err = m.phone.dial(number, a, a.notify); c != nil {
-			a.call = c
-			// No c.sub: pages can't take this call over, so it isn't theirs to move.
-			c.user = user
-			c.recordFrom = number
+		if c, err = m.phone.dial(number, p, p.notify); c != nil {
+			p.call, p.live.call = c, c
+			m.ws.setLive(p.live)
+			if a != nil {
+				a.call = c
+			}
+			// The user's own call, which any of their pages can join.
+			c.user, c.sub = user, who.UserID
+			if mode == modeAI {
+				c.recordFrom = number
+			}
 			m.phone.publish()
 		}
 	})
 	if err != nil {
 		refund()
-		a.abandon()
+		if a != nil {
+			a.abandon()
+		}
+		p.live.end()
 		return none, err
 	}
-	go a.run()
-	log.Printf("mcp: %s is calling %s", user, number)
+	if a != nil {
+		go a.run()
+	}
+	go p.watchRing()
+	log.Printf("mcp: %s is calling %s (%s)", user, number, mode)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.calls = append(m.calls, a); len(m.calls) > keptCalls {
+	if m.calls = append(m.calls, p); len(m.calls) > keptCalls {
 		m.calls = m.calls[1:]
 	}
-	return a.report(), nil
+	return p.report(), nil
 }
 
-func (m *mcpServer) find(user, id string) (*aiCall, error) {
+func (m *mcpServer) find(user, id string) (*placedCall, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, a := range m.calls {
-		if a.id == id && a.sub == user {
-			return a, nil
+	for _, p := range m.calls {
+		if p.id == id && p.sub == user {
+			return p, nil
 		}
 	}
 	return nil, errors.New("no such call")
 }
 
-func (m *mcpServer) getCall(ctx context.Context, who *auth.TokenInfo, args getCallArgs) (aiReport, error) {
+func (m *mcpServer) getCall(ctx context.Context, who *auth.TokenInfo, args getCallArgs) (callReport, error) {
 	a, err := m.find(who.UserID, args.ID)
 	if err != nil {
-		return aiReport{}, err
+		return callReport{}, err
+	}
+	until := cmp.Or(args.Until, "ended")
+	if until != "ended" && until != "answered" {
+		return callReport{}, fmt.Errorf("until %q is not ended or answered", args.Until)
 	}
 	if wait := min(args.Wait, 50); wait > 0 {
-		select {
-		case <-a.done:
-		case <-ctx.Done():
-		case <-time.After(time.Duration(wait) * time.Second):
+		deadline := time.After(time.Duration(wait) * time.Second)
+		for {
+			changed := a.changes() // before looking, so a change meanwhile isn't missed
+			if a.reached(until) {
+				break
+			}
+			select {
+			case <-changed:
+				continue
+			case <-ctx.Done():
+			case <-deadline:
+			}
+			break
 		}
 	}
 	return a.report(), nil
 }
 
-func (m *mcpServer) endCall(_ context.Context, who *auth.TokenInfo, args endCallArgs) (aiReport, error) {
+func (m *mcpServer) endCall(_ context.Context, who *auth.TokenInfo, args endCallArgs) (callReport, error) {
 	a, err := m.find(who.UserID, args.ID)
 	if err != nil {
-		return aiReport{}, err
+		return callReport{}, err
 	}
 	a.hangup()
 	return a.report(), nil

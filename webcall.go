@@ -28,9 +28,10 @@ type liveCall struct {
 	bridge *Bridge
 	sub    string // whose call it is
 	name   string
-	device string // the browser it is on, which alone can rejoin it; its user can move it to another
-	number string // the other party, as the page shows it
-	in     bool   // an incoming call
+	device string      // the browser it is on, which alone can rejoin it; its user can move it to another
+	number string      // the other party, as the page shows it
+	in     bool        // an incoming call
+	placed *placedCall // a call placed over MCP, which Gemini may have
 
 	mu        sync.Mutex
 	page      *pageLink // the page attached now; nil while there's none
@@ -46,13 +47,35 @@ type pageLink struct {
 	close func()
 }
 
-func (ws *webServer) startLive(s *session, page *pageLink, b *Bridge, device, number string, in bool) *liveCall {
-	l := &liveCall{ws: ws, bridge: b, sub: s.Sub, name: s.Name, device: device, number: number, in: in, page: page}
+// newLive sets up a page's call. It becomes the web UI's call once it's on
+// the line: see setLive.
+func (ws *webServer) newLive(s *session, page *pageLink, b *Bridge, device, number string, in bool) *liveCall {
 	b.attached.Store(true)
+	return &liveCall{ws: ws, bridge: b, sub: s.Sub, name: s.Name, device: device, number: number, in: in, page: page}
+}
+
+// startLive sets up a page's call and makes it the web UI's call at once.
+func (ws *webServer) startLive(s *session, page *pageLink, b *Bridge, device, number string, in bool) *liveCall {
+	l := ws.newLive(s, page, b, device, number, in)
+	ws.setLive(l)
+	return l
+}
+
+// setLive makes l the web UI's call, which pages rejoin and join. It's
+// called on the phone's loop once l.call is on the line, so a call that
+// didn't get the line never displaces the one that did.
+func (ws *webServer) setLive(l *liveCall) {
 	ws.liveMu.Lock()
 	ws.live = l
 	ws.liveMu.Unlock()
-	return l
+}
+
+// newPlaced sets up a call placed over MCP as the web UI's, with no page
+// attached: any page of its user's can join it, once it's on the line. A
+// call Gemini carries out is recorded from the answer.
+func (ws *webServer) newPlaced(p *placedCall) *liveCall {
+	return &liveCall{ws: ws, bridge: p.bridge, sub: p.sub, name: p.user, number: p.number, placed: p,
+		recording: p.mode == modeAI}
 }
 
 // notify takes the call's progress reports to the page attached, and
@@ -171,6 +194,9 @@ func (l *liveCall) current() map[string]any {
 		v["via"] = "webrtc"
 	}
 	v["recording"] = l.recording
+	if l.placed != nil {
+		v["who"] = l.placed.whoNow()
+	}
 	if !l.connected.IsZero() {
 		v["elapsed"] = time.Since(l.connected).Seconds()
 	}
@@ -196,7 +222,7 @@ func (ws *webServer) currentCall(w http.ResponseWriter, r *http.Request, s *sess
 }
 
 type callCommand struct {
-	Type   string `json:"type"` // dial, answer, resume, hangup, key, record
+	Type   string `json:"type"` // dial, answer, resume, hangup, key, record, takeover
 	Number string `json:"number"`
 	Key    string `json:"key"`
 	Offer  string `json:"offer"`  // with dial, answer or resume: the browser's WebRTC offer
@@ -317,13 +343,14 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			}
 			bridge := newBridge()
 			bridge.onlyRTC.Store(cmd.Media == "webrtc")
-			l := ws.startLive(s, page, bridge, cmd.Device, cmd.Number, false)
+			l := ws.newLive(s, page, bridge, cmd.Device, cmd.Number, false)
 			audioFrom <- bridge
 			connectRTC(l, cmd.Offer)
 			var dialErr error
 			ws.phone.do(func() {
 				if l.call, dialErr = ws.phone.dial(cmd.Number, bridge, l.notify); l.call != nil {
 					l.call.user, l.call.sub = s.Name, s.Sub
+					ws.setLive(l)
 					ws.phone.publish()
 				}
 			})
@@ -346,13 +373,14 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 					number = callerNumber(c.caller)
 				}
 			})
-			l := ws.startLive(s, page, bridge, cmd.Device, number, true)
+			l := ws.newLive(s, page, bridge, cmd.Device, number, true)
 			audioFrom <- bridge
 			connectRTC(l, cmd.Offer)
 			var err error
 			ws.phone.do(func() {
 				if l.call, err = ws.phone.pickUp(bridge, l.notify, s.Name); l.call != nil {
 					l.call.sub = s.Sub
+					ws.setLive(l)
 					ws.phone.publish()
 				}
 			})
@@ -377,6 +405,9 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 				l.bridge.onlyRTC.Store(cmd.Media == "webrtc")
 				connectRTC(l, cmd.Offer)
 			}
+			if l.placed != nil {
+				l.placed.pageJoined()
+			}
 			cur, _ := json.Marshal(l.current())
 			select {
 			case events <- `{"type":"resumed","call":` + string(cur) + `}`:
@@ -390,8 +421,13 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			if lc != nil {
 				lc.record(cmd.On)
 			}
+		case "takeover":
+			if lc != nil && lc.placed != nil && lc.placed.takeOver() {
+				log.Printf("web: %s took the call over from Gemini", s.Name)
+			}
 		case "key":
-			if len(cmd.Key) == 1 && lc != nil {
+			// A page listening in on Gemini can't press keys on its call.
+			if len(cmd.Key) == 1 && lc != nil && (lc.placed == nil || lc.placed.whoNow() == "you") {
 				k, call := cmd.Key[0], lc.call
 				ws.phone.do(func() {
 					if ws.phone.call == call && call.media != nil {

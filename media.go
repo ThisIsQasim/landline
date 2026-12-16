@@ -259,6 +259,15 @@ func (m *Media) SetFlow(f Flow) {
 	m.mu.Unlock()
 }
 
+// Unfinish forgets that the flow finished, for a flow that hands the call
+// to another within itself, as a placed call does when the user joins it.
+// What finished before the hand-over then doesn't end the call.
+func (m *Media) Unfinish() {
+	m.mu.Lock()
+	m.finishedAt.Store(0)
+	m.mu.Unlock()
+}
+
 // Finished reports whether the flow ended at least `after` ago.
 func (m *Media) Finished(after time.Duration) bool {
 	t := m.finishedAt.Load()
@@ -391,15 +400,15 @@ func (m *Media) sendLoop() {
 		if m.rec != nil {
 			m.rec.tick(payload)
 		}
-		finished := m.flow.Finished()
+		// Noted under the lock, so Unfinish can't come between the two.
+		if m.flow.Finished() && m.finishedAt.Load() == 0 {
+			m.finishedAt.Store(time.Now().UnixNano())
+		}
 		if event < 0 && len(m.keys) > 0 {
 			event, eventStep = m.keys[0], 0
 			m.keys = m.keys[1:]
 		}
 		m.mu.Unlock()
-		if finished && m.finishedAt.Load() == 0 {
-			m.finishedAt.Store(time.Now().UnixNano())
-		}
 		if remote == nil {
 			continue
 		}

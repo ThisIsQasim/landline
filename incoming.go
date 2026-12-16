@@ -30,6 +30,7 @@ type lineState struct {
 	Since  int64  `json:"since,omitempty"` // when SIP last changed, Unix ms
 	Talk   int64  `json:"talk,omitempty"`  // when the call was answered, Unix ms
 	Log    int64  `json:"log,omitempty"`   // the newest call log entry
+	Who    string `json:"who,omitempty"`   // a call placed over MCP: gemini, screening, waiting or you
 }
 
 func (p *Phone) lineNow() lineState {
@@ -46,6 +47,9 @@ func (p *Phone) lineNow() lineState {
 	}
 	if c.outgoing {
 		s.ID, s.State, s.Number, s.User, s.Sub = c.callID, "calling", c.number, c.user, c.sub
+		if pc, ok := c.flow.(*placedCall); ok {
+			s.Who = pc.whoNow()
+		}
 		if !c.connectedAt.IsZero() {
 			s.Talk = c.connectedAt.UnixMilli()
 		}

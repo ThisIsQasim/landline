@@ -521,6 +521,12 @@ func newBridge() *Bridge {
 	return &Bridge{in: make(chan []byte, 16), out: make(chan []byte, 50)}
 }
 
+// reachable says whether anything connects the call to a browser: a page
+// attached, or WebRTC audio.
+func (b *Bridge) reachable() bool {
+	return b.attached.Load() || b.viaRTC()
+}
+
 // viaRTC says whether the audio is going over WebRTC.
 func (b *Bridge) viaRTC() bool {
 	l := b.rtc.Load()

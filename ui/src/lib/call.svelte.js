@@ -15,6 +15,7 @@ export const call = $state({
   phase: "",             // calling, ringing, connected
   muted: false,
   recording: false,      // the call is being recorded
+  who: "",               // a call placed by an assistant: gemini or screening while Gemini has it, when the page only listens
   keys: "",              // digits sent during the call
   via: "",               // the call's audio path: webrtc or websocket
   lastVia: "",           // the last call's
@@ -91,6 +92,7 @@ async function begin(number, command, opening) {
   call.muted = false;
   call.keys = "";
   call.recording = false;
+  call.who = "";
   call.note = "";
   earlyMedia = false;
   ended = false;
@@ -187,6 +189,11 @@ function openSocket(command, opening) {
       call.recording = ev.on === "true";
       return;
     }
+    if (ev.type === "who") {
+      call.who = ev.who;
+      applyMic();
+      return;
+    }
     if (ev.type === "resumed") {
       resumed(ev.call);
       return;
@@ -269,6 +276,8 @@ if (typeof document !== "undefined") {
 function resumed(c) {
   lostAt = 0;
   call.recording = !!c.recording;
+  call.who = c.who || "";
+  applyMic();
   call.dialed = c.number || call.dialed;
   if (c.via) call.via = call.lastVia = c.via;
   if (c.state === "connected" && !call.connected) {
@@ -331,6 +340,7 @@ export async function rejoinCall(take = false) {
     call.muted = false;
     call.keys = "";
     call.recording = false;
+    call.who = "";
     call.note = "";
     earlyMedia = true; // whatever it was ringing with plays on
     ended = false;
@@ -487,6 +497,7 @@ export function hangup() {
 }
 
 export function sendKey(d) {
+  if (listening()) return;
   if (call.connected && ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "key", key: d }));
     call.keys += d;
@@ -544,6 +555,7 @@ function cleanup() {
   call.connected = false;
   call.phase = "";
   call.muted = false;
+  call.who = "";
 }
 
 // Keep the screen on during a call where the browser allows it.
@@ -570,7 +582,22 @@ export function toggleRecord() {
 export function toggleMute() {
   if (!stream) return;
   call.muted = !call.muted;
-  stream.getAudioTracks().forEach((t) => (t.enabled = !call.muted));
+  applyMic();
+}
+
+// listening says the page only listens in: Gemini has the call. The server
+// doesn't pass the microphone on then, and the page doesn't send it either.
+export function listening() {
+  return call.who === "gemini" || call.who === "screening";
+}
+
+function applyMic() {
+  stream?.getAudioTracks().forEach((t) => (t.enabled = !call.muted && !listening()));
+}
+
+// takeOver takes the call over from Gemini: the server says when it has.
+export function takeOver() {
+  if (listening() && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "takeover" }));
 }
 
 // Ringback for networks that ring without sending early media: Pakistan's
@@ -629,7 +656,7 @@ export async function useMic(id) {
     return;
   }
   const track = next.getAudioTracks()[0];
-  track.enabled = !call.muted;
+  track.enabled = !call.muted && !listening();
   source?.disconnect();
   source = ctx.createMediaStreamSource(next);
   source.connect(captureNode);

@@ -1,6 +1,6 @@
 <script>
   import Handset from "./Handset.svelte";
-  import { call, startCall, hangup, sendKey, toggleRecord, canRecord } from "./lib/call.svelte.js";
+  import { call, startCall, hangup, sendKey, toggleRecord, canRecord, listening, takeOver } from "./lib/call.svelte.js";
   import { formatNumber } from "./lib/format.js";
   import { who, nameOf, dialNumber } from "./lib/contacts.svelte.js";
   import ContactPicker from "./ContactPicker.svelte";
@@ -28,6 +28,12 @@
   $effect(() => {
     if (!call.active) showKeys = false;
   });
+
+  // Listening in on Gemini, the keypad is Gemini's, not the page's.
+  $effect(() => {
+    if (listening()) showKeys = false;
+  });
+  const agentNote = { gemini: "Gemini is on this call", screening: "Gemini is screening this call" };
 
   function press(d) {
     if (held) {
@@ -173,6 +179,7 @@
       </div>
       <div class="incall-number">{who(call.dialed)}</div>
       <div class="status" class:live={call.live} aria-live="polite">{call.status}{#if call.recording && call.connected}<span class="rec"><span class="sr-only">, </span>REC</span>{/if}</div>
+      {#if listening()}<div class="agent-note" aria-live="polite">{agentNote[call.who]}</div>{/if}
     </div>
 
     {#if showKeys}
@@ -183,13 +190,22 @@
     <div class="incall-actions">
       <div class="action-row">
         <AudioButton />
-        <button class="action" class:on={showKeys} aria-pressed={showKeys} onclick={() => (showKeys = !showKeys)}>
+        <button class="action" class:on={showKeys} aria-pressed={showKeys} disabled={listening()} onclick={() => (showKeys = !showKeys)}>
           <span class="action-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
           </span>
           <span>Keypad</span>
         </button>
-        <MuteButton />
+        {#if listening()}
+          <button class="action take-over" onclick={takeOver}>
+            <span class="action-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.72V21h2v-3.28A7 7 0 0 0 19 11z"/></svg>
+            </span>
+            <span>Take over</span>
+          </button>
+        {:else}
+          <MuteButton />
+        {/if}
       </div>
       <div class="end-row">
         <button class="action record" class:on={call.recording} aria-pressed={call.recording} disabled={!canRecord()} onclick={toggleRecord}>

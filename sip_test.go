@@ -75,6 +75,7 @@ func TestFailReason(t *testing.T) {
 		{"SIP/2.0 480 Temporarily Unavailable\r\nReason: Q.850;cause=20\r\n\r\n", "phone is off or out of coverage"},
 		{"SIP/2.0 603 Decline\r\n\r\n", "declined"},
 		{"SIP/2.0 480 Temporarily Unavailable\r\n\r\n", "not available"},
+		{"SIP/2.0 480 Temporarily Unavailable\r\nReason: Q.850;cause=16;text=\"Normal call clearing\",SIP;cause=480\r\n\r\n", "not available"},
 		{"SIP/2.0 500 Server Internal Error\r\n\r\n", "500 Server Internal Error"},
 	} {
 		msg := strings.Replace(tc.msg, "\r\n\r\n", "\r\nCall-ID: x\r\nCSeq: 1 INVITE\r\n\r\n", 1)

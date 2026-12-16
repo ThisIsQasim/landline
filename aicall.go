@@ -16,18 +16,19 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Calls that Gemini Live talks on. aiCall is the call's Flow: audio from the
-// other party goes to a Gemini Live session, and what Gemini says is queued
-// to be sent back.
+// Calls that Gemini Live is on. aiCall is the call's Flow while Gemini has
+// it: audio from the other party goes to a Gemini Live session, and what
+// Gemini says is queued to be sent back. Screening, Gemini only listens, to
+// tell whether a person answered, and is never heard.
 
 const geminiEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
 var (
 	geminiURL = geminiEndpoint
 
-	ringLimit = 90 * time.Second // give up on an unanswered call
 	wrapUpFor = 5 * time.Second  // for the outcome, after the other side hangs up
 	quietFor  = 4 * time.Second  // after answering, before Gemini speaks first
+	screenFor = 10 * time.Second // after answering, before screening hands the call over undecided
 )
 
 const aiInstructions = `You are on a live phone call that you placed on someone's behalf. Your task on this call:
@@ -40,22 +41,48 @@ Phone audio is poor, so if what you heard doesn't fit the conversation, ask them
 
 If you reach an automated menu, use press_keys. When the task is done, or clearly can't be, say goodbye and then call hang_up with what came of the call. Do the same if you reach voicemail, after leaving a short message if the task calls for one.`
 
-var aiTools = []any{map[string]any{"functionDeclarations": []any{
-	map[string]any{
+const screenInstructions = `You are listening to a phone call placed on someone's behalf, to find out whether a real person has answered, so that the call can be handed to them. Nobody on the call can hear you: never speak, only use your tools.
+
+%s
+
+As soon as a real person is talking live on the line, call person_on_line, even if all they said was hello. If you reach an automated menu, use press_keys to get through it, following the directions if there are any, and keep listening. If you reach voicemail, an answering machine, or a recording that won't lead to a person, call hang_up with what you reached.`
+
+var (
+	pressKeysTool = map[string]any{
 		"name":        "press_keys",
 		"description": "Press keys on the phone's keypad, for automated menus.",
 		"parameters": map[string]any{"type": "OBJECT", "required": []string{"keys"}, "properties": map[string]any{
 			"keys": map[string]any{"type": "STRING", "description": "The keys in order: 0-9, * and #."},
 		}},
-	},
-	map[string]any{
+	}
+	hangUpTool = map[string]any{
 		"name":        "hang_up",
 		"description": "End the call, after saying goodbye.",
 		"parameters": map[string]any{"type": "OBJECT", "required": []string{"outcome"}, "properties": map[string]any{
 			"outcome": map[string]any{"type": "STRING", "description": "What came of the call, with any details the caller needs, such as times, prices or names."},
 		}},
-	},
-}}}
+	}
+	screenHangUpTool = map[string]any{
+		"name":        "hang_up",
+		"description": "End the call: no person is going to answer it.",
+		"parameters": map[string]any{"type": "OBJECT", "required": []string{"outcome"}, "properties": map[string]any{
+			"outcome": map[string]any{"type": "STRING", "description": "What answered instead of a person, such as voicemail, and anything it said that the caller needs."},
+		}},
+	}
+	personTool = map[string]any{
+		"name":        "person_on_line",
+		"description": "A real person is talking live on the line: hand the call over.",
+	}
+)
+
+// aiTools are the functions Gemini can call: to carry out a task, or to screen.
+func aiTools(screen bool) []any {
+	decls := []any{pressKeysTool, hangUpTool}
+	if screen {
+		decls = []any{pressKeysTool, personTool, screenHangUpTool}
+	}
+	return []any{map[string]any{"functionDeclarations": decls}}
+}
 
 // line is a transcript entry: who spoke, and what they said.
 type line struct {
@@ -64,10 +91,8 @@ type line struct {
 }
 
 type aiCall struct {
-	id       string
-	sub      string // whose call it is
-	number   string
-	name     string // the contact's, if they have one
+	screen   bool             // only listening, to hand the call over once a person answers
+	onPerson func(why string) // screening: hand the call over
 	maxFor   time.Duration
 	phone    *Phone
 	call     *Call // only touched on the phone's loop
@@ -76,26 +101,30 @@ type aiCall struct {
 	stop     context.CancelFunc
 	toGemini chan []byte // A-law from the other party
 	done     chan struct{}
+	endOnce  sync.Once
 
 	mu         sync.Mutex
 	state      string // calling, ringing, connected, ended
-	detail     string
 	outcome    string
 	connected  time.Time
-	ended      time.Time
 	out        []byte // A-law waiting to be sent
 	down       downsampler
 	lastSpoke  time.Time     // when Gemini last sent audio
 	hangingUp  time.Time     // when Gemini called hang_up
+	pressed    time.Time     // when Gemini last pressed keys: screening, it's getting through a menu
+	decided    bool          // screening: Gemini said whether a person answered, or it was decided for it
+	released   bool          // the call went to the user: the session is over, the call isn't
 	broken     bool          // the Gemini session failed
 	why        string        // why we ended the call, when Gemini didn't
 	reported   chan struct{} // closed once hang_up has been called
 	transcript []line
 }
 
-// newAICall opens a Gemini Live session set up for the task.
-func newAICall(task, language string) (*aiCall, error) {
-	a := &aiCall{id: randHex(8), state: "calling", maxFor: aiMaxCall,
+// newAICall opens a Gemini Live session set up for the task: carrying it
+// out, or with screen, finding out whether a person answers, the task only
+// directions for getting through menus.
+func newAICall(task, language string, screen bool) (*aiCall, error) {
+	a := &aiCall{screen: screen, state: "calling", maxFor: aiMaxCall,
 		toGemini: make(chan []byte, 100), done: make(chan struct{}), reported: make(chan struct{})}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
@@ -112,11 +141,19 @@ func newAICall(task, language string) (*aiCall, error) {
 	if language == "" {
 		language = "the language the other person speaks, starting in English"
 	}
+	instructions := fmt.Sprintf(aiInstructions, task, language)
+	if screen {
+		directions := "There are no directions for getting through menus."
+		if strings.TrimSpace(task) != "" {
+			directions = "Directions for getting through menus:\n\n" + task
+		}
+		instructions = fmt.Sprintf(screenInstructions, directions)
+	}
 	err = a.send(ctx, map[string]any{"setup": map[string]any{
 		"model":                    "models/" + geminiModel,
 		"generationConfig":         map[string]any{"responseModalities": []string{"AUDIO"}},
-		"systemInstruction":        map[string]any{"parts": []any{map[string]string{"text": fmt.Sprintf(aiInstructions, task, language)}}},
-		"tools":                    aiTools,
+		"systemInstruction":        map[string]any{"parts": []any{map[string]string{"text": instructions}}},
+		"tools":                    aiTools(screen),
 		"inputAudioTranscription":  map[string]any{},
 		"outputAudioTranscription": map[string]any{},
 	}})
@@ -135,7 +172,8 @@ func newAICall(task, language string) (*aiCall, error) {
 	return a, nil
 }
 
-// run moves audio and events between the call and Gemini until the call ends.
+// run moves audio and events between the call and Gemini until the session
+// ends.
 func (a *aiCall) run() {
 	go a.sendLoop()
 	go a.watch()
@@ -148,8 +186,11 @@ func (a *aiCall) run() {
 				a.broken, a.why = true, "the Gemini session was lost"
 				ringing := a.connected.IsZero()
 				a.mu.Unlock()
-				if ringing { // don't ring someone only to say nothing
+				switch {
+				case ringing: // don't ring someone only to say nothing
 					a.hangup()
+				case a.screen: // someone answered: better they reach the user than nobody
+					a.handOver("screening stopped working")
 				}
 			}
 			return
@@ -203,8 +244,9 @@ func (a *aiCall) handle(m geminiMessage) {
 		if c.Interrupted { // the other party spoke over us
 			a.out = nil
 		}
+		// Screening, nothing Gemini says goes down the line.
 		for _, p := range c.ModelTurn.Parts {
-			if pcm, err := base64.StdEncoding.DecodeString(p.InlineData.Data); err == nil && len(pcm) > 0 {
+			if pcm, err := base64.StdEncoding.DecodeString(p.InlineData.Data); err == nil && len(pcm) > 0 && !a.screen {
 				a.out = append(a.out, a.down.alaw8k(pcm)...)
 				a.lastSpoke = time.Now()
 			}
@@ -212,7 +254,7 @@ func (a *aiCall) handle(m geminiMessage) {
 		if t := c.InputTranscription; t != nil {
 			a.heard("them", t.Text)
 		}
-		if t := c.OutputTranscription; t != nil {
+		if t := c.OutputTranscription; t != nil && !a.screen {
 			a.heard("you", t.Text)
 		}
 		a.mu.Unlock()
@@ -223,17 +265,29 @@ func (a *aiCall) handle(m geminiMessage) {
 	var replies []any
 	for _, f := range m.ToolCall.FunctionCalls {
 		result := "ok"
-		switch f.Name {
-		case "press_keys":
+		switch {
+		case f.Name == "press_keys":
 			if !a.press(fmt.Sprint(f.Args["keys"])) {
 				result = "this call can't send keys"
 			}
-		case "hang_up":
+			a.mu.Lock()
+			a.pressed = time.Now()
+			a.mu.Unlock()
+		case f.Name == "person_on_line" && a.screen:
+			a.mu.Lock()
+			answered := !a.connected.IsZero()
+			a.mu.Unlock()
+			if !answered {
+				result = "the call hasn't been answered yet"
+				break
+			}
+			go a.handOver("a person answered")
+		case f.Name == "hang_up":
 			a.mu.Lock()
 			if a.hangingUp.IsZero() {
 				close(a.reported)
 			}
-			a.outcome, a.hangingUp = fmt.Sprint(f.Args["outcome"]), time.Now()
+			a.outcome, a.hangingUp, a.decided = fmt.Sprint(f.Args["outcome"]), time.Now(), true
 			a.mu.Unlock()
 		default:
 			result = "unknown function"
@@ -241,7 +295,7 @@ func (a *aiCall) handle(m geminiMessage) {
 		replies = append(replies, map[string]any{"id": f.ID, "name": f.Name,
 			"response": map[string]any{"result": result, "scheduling": "SILENT"}})
 	}
-	if err := a.send(a.ctx, map[string]any{"toolResponse": map[string]any{"functionResponses": replies}}); err != nil {
+	if err := a.send(a.ctx, map[string]any{"toolResponse": map[string]any{"functionResponses": replies}}); err != nil && a.ctx.Err() == nil {
 		log.Printf("AI call: tool response: %v", err)
 	}
 }
@@ -271,6 +325,22 @@ func (a *aiCall) press(keys string) (sent bool) {
 	return sent
 }
 
+// handOver ends screening, once: a person answered, or Gemini can't tell.
+func (a *aiCall) handOver(why string) {
+	a.mu.Lock()
+	if a.decided || a.released {
+		a.mu.Unlock()
+		return
+	}
+	a.decided = true
+	f := a.onPerson
+	a.mu.Unlock()
+	log.Printf("AI call: handing the call over: %s", why)
+	if f != nil {
+		f(why)
+	}
+}
+
 func (a *aiCall) sendLoop() {
 	var up upsampler
 	var pending []byte
@@ -295,12 +365,12 @@ func (a *aiCall) sendLoop() {
 	}
 }
 
-// watch gives up on an unanswered call, and has Gemini speak first if the
-// person who answered says nothing.
+// watch has Gemini speak first if the person who answered says nothing, or
+// screening, hands the call over if Gemini hasn't decided in time.
 func (a *aiCall) watch() {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	start, prompted := time.Now(), false
+	prompted := false
 	for {
 		select {
 		case <-a.ctx.Done():
@@ -308,18 +378,21 @@ func (a *aiCall) watch() {
 		case <-tick.C:
 		}
 		a.mu.Lock()
-		connected, spoken := a.connected, len(a.transcript) > 0 || !a.lastSpoke.IsZero()
+		connected, decided, spoken := a.connected, a.decided, len(a.transcript) > 0 || !a.lastSpoke.IsZero()
+		// Getting through a menu, the wait starts again with each key pressed.
+		since := connected
+		if a.pressed.After(since) {
+			since = a.pressed
+		}
 		a.mu.Unlock()
 		switch {
-		case connected.IsZero() && time.Since(start) >= ringLimit:
-			a.phone.do(func() {
-				if a.phone.call == a.call && a.call.connectedAt.IsZero() {
-					a.call.endDetail = "no answer" // logged as not answered
-					a.phone.hangup()
-				}
-			})
-			return
-		case !prompted && !connected.IsZero() && !spoken && time.Since(connected) >= quietFor:
+		case connected.IsZero():
+		case a.screen:
+			if !decided && time.Since(since) >= screenFor {
+				a.handOver("no decision in time")
+				return
+			}
+		case !prompted && !spoken && time.Since(connected) >= quietFor:
 			prompted = true
 			_ = a.send(a.ctx, map[string]any{"realtimeInput": map[string]any{
 				"text": "(The call was answered, but nobody has spoken. Say hello and begin.)"}})
@@ -343,18 +416,15 @@ func (a *aiCall) notify(state, detail string) {
 	if a.state == "ended" {
 		return
 	}
-	a.state, a.detail = state, detail
+	a.state = state
 	switch state {
 	case "connected":
 		a.connected = time.Now()
 	case "ended":
-		a.ended = time.Now()
-		if a.why != "" {
-			a.detail = a.why
-		}
 		// The other side often hangs up before Gemini has said what came of
 		// the call.
-		ask := detail == "the other side hung up" && !a.connected.IsZero() && a.hangingUp.IsZero() && !a.broken
+		ask := detail == "the other side hung up" && !a.connected.IsZero() && a.hangingUp.IsZero() &&
+			!a.broken && !a.released && !a.screen
 		go a.wrapUp(ask)
 	}
 }
@@ -369,11 +439,27 @@ func (a *aiCall) wrapUp(ask bool) {
 		case <-time.After(wrapUpFor):
 		}
 	}
-	a.stop()
-	if a.ws != nil {
-		_ = a.ws.Close(websocket.StatusNormalClosure, "")
-	}
-	close(a.done)
+	a.end()
+}
+
+// end closes the Gemini session, once.
+func (a *aiCall) end() {
+	a.endOnce.Do(func() {
+		a.stop()
+		if a.ws != nil {
+			_ = a.ws.Close(websocket.StatusNormalClosure, "")
+		}
+		close(a.done)
+	})
+}
+
+// release lets the call go on without Gemini: the user has it now.
+func (a *aiCall) release() {
+	a.mu.Lock()
+	a.released = true
+	a.out = nil
+	a.mu.Unlock()
+	a.end()
 }
 
 // close implements Flow. Ending the call is reported through notify, which
@@ -386,7 +472,7 @@ func (a *aiCall) abandon() { a.notify("ended", "not placed") }
 func (a *aiCall) next() []byte {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.connected.IsZero() || len(a.out) == 0 {
+	if a.connected.IsZero() || len(a.out) == 0 || a.released {
 		return nil
 	}
 	p := slices.Repeat([]byte{0xD5}, chunkSize) // A-law silence pads the last one
@@ -396,9 +482,9 @@ func (a *aiCall) next() []byte {
 
 func (a *aiCall) audio(p []byte) {
 	a.mu.Lock()
-	connected := !a.connected.IsZero()
+	listening := !a.connected.IsZero() && !a.released
 	a.mu.Unlock()
-	if !connected {
+	if !listening {
 		return // ringback and caller tunes
 	}
 	select {
@@ -410,15 +496,16 @@ func (a *aiCall) audio(p []byte) {
 func (a *aiCall) key(byte) {}
 
 // Finished implements Flow: the call ends once Gemini has said goodbye and
-// hung up, at the length limit, or if the session fails.
+// hung up, at the length limit, or if the session fails while Gemini is
+// talking.
 func (a *aiCall) Finished() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
-	case a.connected.IsZero():
+	case a.connected.IsZero() || a.released:
 		return false
 	case a.broken:
-		return true
+		return !a.screen // screening hands the call over instead
 	case time.Since(a.connected) >= a.maxFor:
 		a.why = "the call reached its time limit"
 		return true
@@ -427,30 +514,13 @@ func (a *aiCall) Finished() bool {
 		time.Since(a.hangingUp) >= time.Second && time.Since(a.lastSpoke) >= time.Second
 }
 
-// aiReport is what get_call says about a call.
-type aiReport struct {
-	ID         string   `json:"id"`
-	Number     string   `json:"number"`
-	Name       string   `json:"name,omitempty"`
-	Status     string   `json:"status" jsonschema:"calling, ringing, connected or ended"`
-	Detail     string   `json:"detail,omitempty"`
-	Outcome    string   `json:"outcome,omitempty"`
-	Seconds    float64  `json:"seconds" jsonschema:"connected time"`
-	Transcript []string `json:"transcript,omitempty"`
-}
-
-func (a *aiCall) report() aiReport {
+// summary is what came of the call, as far as Gemini was on it, and why we
+// ended it if Gemini didn't.
+func (a *aiCall) summary() (outcome, why string, transcript []string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := aiReport{ID: a.id, Number: a.number, Name: a.name, Status: a.state, Detail: a.detail, Outcome: a.outcome}
-	if a.state == "connected" {
-		r.Detail = ""
-		r.Seconds = time.Since(a.connected).Round(time.Second).Seconds()
-	} else if !a.connected.IsZero() {
-		r.Seconds = a.ended.Sub(a.connected).Round(time.Second).Seconds()
-	}
 	for _, l := range a.transcript {
-		r.Transcript = append(r.Transcript, l.Speaker+": "+strings.TrimSpace(l.Text))
+		transcript = append(transcript, l.Speaker+": "+strings.TrimSpace(l.Text))
 	}
-	return r
+	return a.outcome, a.why, transcript
 }

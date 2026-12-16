@@ -452,6 +452,8 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) { .avatar.pulse { animation: none; } }
 .incall-number { font-size: 1.9rem; font-weight: 500; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
 .incall .status { font-size: 1.05rem; }
+/* Listening in while Gemini has the call. */
+.incall .agent-note { margin-top: -4px; color: var(--muted); font-size: 0.9rem; }
 .sent-keys { min-height: 1.6em; font-size: 1.3rem; letter-spacing: 0.15em; color: var(--muted); }
 .key:disabled { opacity: 0.45; cursor: default; }
 .incall-actions { display: flex; flex-direction: column; align-items: center; gap: 18px; margin: 8px 0; }
@@ -566,6 +568,7 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 .action.on .action-icon { background: var(--text); color: var(--bg); }
 .action.record .action-icon { color: var(--red); }
 .action.record.on .action-icon { background: var(--red); color: #fff; }
+.action.take-over .action-icon { background: var(--green); color: #fff; }
 .action:disabled { opacity: 0.45; cursor: default; }
 /* Recording: a red dot and REC after the timer. */
 .status .rec { margin-left: 10px; color: var(--red); font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; }

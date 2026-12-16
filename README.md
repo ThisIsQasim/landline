@@ -77,9 +77,15 @@ Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run
 
 ## AI calls
 
-With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls that Gemini Live talks on. It has four tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and the task), `get_call` (status, transcript and outcome) and `end_call`.
+With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls. It has four tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and a mode), `get_call` (status, transcript and outcome, waiting if asked until the call is answered or ends) and `end_call`.
 
-Gemini gets straight to the task without introducing itself, presses keys for automated menus and hangs up when done. These calls are recorded and listed in Recents like any other, and the call's audio goes to Google.
+`place_call` has three modes:
+
+- `ai`: Gemini Live carries out a task. It gets straight to it without introducing itself, presses keys for automated menus and hangs up when done. These calls are recorded.
+- `hand_over`: the call is for you. Once it's answered, the `hold` prompt plays and your devices are notified. Join within a minute or it hangs up.
+- `screened_hand_over`: Gemini listens without speaking and gets through automated menus, then hands the call over as `hand_over` does once a person answers. It hangs up on voicemail without notifying you.
+
+Each call is yours: any of your devices can join it from the banner, as with calls you place. Joining while Gemini has the call listens in, and Take over ends Gemini's part. Calls Gemini is on count against `AI_CALLS_PER_DAY`, and their audio goes to Google.
 
 Clients sign in with the OIDC provider. Give it a public client with PKCE, an RS256 signing key, the `offline_access` scope and the clients' redirect URIs, and set `MCP_CLIENT_ID` to its ID. Who may place calls is set by the provider's application bindings. In Claude Code:
 
@@ -107,7 +113,7 @@ The binary is self-contained, so it also runs without the image.
 
 ## Prompts
 
-Prompts are raw G.711 A-law, 8 kHz mono, read fresh on every call: `greeting`, `saved`, `pin`, `wrong-pin`, `no-messages` and `end`, each with an `.alaw` extension. `scripts/make-prompts.sh` generates all of them with Piper in Docker. For one prompt with your own text:
+Prompts are raw G.711 A-law, 8 kHz mono, read fresh on every call: `greeting`, `saved`, `hold`, `pin`, `wrong-pin`, `no-messages` and `end`, each with an `.alaw` extension. `scripts/make-prompts.sh` generates all of them with Piper in Docker. For one prompt with your own text:
 
 ```
 sudo docker run --rm -i python:3.12-slim sh -s -- "Your message." \

@@ -197,13 +197,14 @@ func dropPushSub(d *sql.DB, endpoint string) {
 
 // pushNote is a notification's content; the service worker words it.
 type pushNote struct {
-	Kind    string  `json:"kind"`           // ring, message, missed, answered
+	Kind    string  `json:"kind"`           // ring, message, missed, answered; for a call placed over MCP: pickedup, joined, notjoined, hungup
 	Tag     string  `json:"tag"`            // one notification per call: later ones replace it
 	Number  string  `json:"number"`         // the caller
 	Name    string  `json:"name,omitempty"` // the caller, from the device's person's contacts
 	Seconds float64 `json:"seconds"`        // a message's length
 	User    string  `json:"user,omitempty"`
 	Unread  *int    `json:"unread,omitempty"` // for the app icon's badge
+	To      string  `json:"-"`                // only this account's devices; all when empty
 }
 
 // ringing tells every device that a call is ringing.
@@ -265,7 +266,11 @@ func sendAll(n pushNote, ttl int, urgency string) {
 		log.Printf("push: %v", err)
 		return
 	}
-	rows, err := d.Query(`SELECT endpoint, user, p256dh, auth FROM push`)
+	q, args := `SELECT endpoint, user, p256dh, auth FROM push`, []any{}
+	if n.To != "" {
+		q, args = q+` WHERE user = ?`, append(args, n.To)
+	}
+	rows, err := d.Query(q, args...)
 	if err != nil {
 		log.Printf("push: %v", err)
 		return
@@ -286,7 +291,7 @@ func sendAll(n pushNote, ttl int, urgency string) {
 			names[s.user] = contactName(d, s.user, n.Number)
 		}
 		m.Name = names[s.user]
-		if m.Kind != "ring" {
+		if m.Kind != "ring" && m.Kind != "pickedup" {
 			if _, ok := counts[s.user]; !ok {
 				msgs, missed := unreadCounts(d, s.user)
 				counts[s.user] = msgs + missed

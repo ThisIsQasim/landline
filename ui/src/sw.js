@@ -24,10 +24,24 @@ function words(n) {
       return { title: who, body: n.seconds ? `New message, ${duration(n.seconds)}` : "New message", tab: "recents" };
     case "answered":
       return { title: who, body: n.user ? `Answered by ${n.user}` : "Answered", tab: "recents" };
+    // A call an assistant placed for the user to talk on.
+    case "pickedup":
+      return { title: who, body: "Picked up. Tap to join", tab: "dialer" };
+    case "joined":
+      return { title: who, body: "You joined the call", tab: "dialer" };
+    case "notjoined":
+      return { title: who, body: "Picked up, but nobody joined", tab: "recents" };
+    case "hungup":
+      return { title: who, body: "Hung up before you joined", tab: "recents" };
     default:
       return { title: who, body: "Missed call", tab: "recents" };
   }
 }
+
+// settled says the call needs nothing more from anyone: answered, joined, or
+// hung up before anyone joined. Its notification is shown silently and taken
+// back at once.
+const settled = (n) => n.kind === "answered" || n.kind === "joined" || n.kind === "hungup";
 
 // Every push shows a notification: browsers expect one each time, and Safari
 // stops delivering to a page that skips them. A call keeps one notification,
@@ -50,13 +64,14 @@ self.addEventListener("push", (e) => {
         tag: n.tag || n.kind,
         data: { tab: w.tab },
         icon: "/icon-192.png",
-        // An open page rings by itself, and an answered call needs no sound.
-        silent: n.kind === "answered" || (n.kind === "ring" && looking),
-        renotify: n.kind !== "answered",
-        requireInteraction: n.kind === "ring",
+        // An open page rings and shows the call by itself, and an answered
+        // or joined call needs no sound.
+        silent: settled(n) || ((n.kind === "ring" || n.kind === "pickedup") && looking),
+        renotify: !settled(n),
+        requireInteraction: n.kind === "ring" || n.kind === "pickedup",
       });
-      // An answered call has nothing left to act on.
-      if (n.kind === "answered") {
+      // An answered or joined call has nothing left to act on.
+      if (settled(n)) {
         for (const old of await self.registration.getNotifications({ tag: n.tag })) old.close();
       }
     })()

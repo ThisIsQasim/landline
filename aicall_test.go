@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -10,12 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,61 +50,6 @@ func TestDownsample(t *testing.T) {
 			t.Errorf("6 kHz comes out at %.0f, want it gone", got)
 		}
 	}
-}
-
-// fakeCallee is a network and the person on it: it answers any INVITE, sends
-// audio, and counts what it's sent.
-func fakeCallee(t *testing.T) (addr *net.UDPAddr, got *atomic.Int64, bye chan struct{}) {
-	t.Helper()
-	listen := func() *net.UDPConn {
-		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		return c
-	}
-	sipConn, rtp := listen(), listen()
-	got, bye = new(atomic.Int64), make(chan struct{}, 4)
-	go func() {
-		buf := make([]byte, 2048)
-		for {
-			n, from, err := rtp.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
-			if n > 12 && buf[12] != 0xD5 {
-				got.Add(1) // something other than silence
-			}
-			reply := make([]byte, 12+chunkSize)
-			reply[0], reply[1] = 0x80, 8
-			_, _ = rtp.WriteToUDP(reply, from)
-		}
-	}()
-	go func() {
-		buf := make([]byte, 65535)
-		for {
-			n, from, err := sipConn.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
-			m, err := parseMsg(buf[:n])
-			if err != nil || m.IsResponse || m.Method == "ACK" {
-				continue
-			}
-			body := ""
-			if m.Method == "INVITE" {
-				body = fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP 8\r\n", udpPort(rtp))
-			}
-			if m.Method == "BYE" {
-				bye <- struct{}{}
-			}
-			resp := fmt.Sprintf("SIP/2.0 200 OK\r\nVia: %s\r\nFrom: %s\r\nTo: %s;tag=c\r\nCall-ID: %s\r\nCSeq: %s\r\nContent-Length: %d\r\n\r\n%s",
-				m.Get("via"), m.Get("from"), m.Get("to"), m.Get("call-id"), m.Get("cseq"), len(body), body)
-			_, _ = sipConn.WriteToUDP([]byte(resp), from)
-		}
-	}()
-	return sipConn.LocalAddr().(*net.UDPAddr), got, bye
 }
 
 // fakeGemini takes a session through setup, then once it hears audio, says
@@ -175,43 +117,9 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestCallOverMCP(t *testing.T) {
-	p, _ := testPhone(t, 0)
-	p.call = nil
-	proxy, heard, bye := fakeCallee(t)
-	p.proxy, p.user = proxy, "u"
-	p.incoming, p.cmds = make(chan inbound, 64), make(chan func(), 16)
-	go p.readLoop()
-	stop := make(chan struct{})
-	loopDone := make(chan struct{})
-	go func() {
-		defer close(loopDone)
-		tick := time.NewTicker(50 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case in := <-p.incoming:
-				if in.msg.IsResponse {
-					p.handleResponse(in.msg)
-				}
-			case f := <-p.cmds:
-				f()
-			case <-tick.C:
-				p.tick()
-			}
-		}
-	}()
-	t.Cleanup(func() { close(stop); <-loopDone })
-
-	f := newFakeOIDC(t, "Ann")
 	gemini, setup := fakeGemini(t)
-	old := [4]string{geminiURL, geminiKey, mcpClientID, mcpIssuer}
-	t.Cleanup(func() { geminiURL, geminiKey, mcpClientID, mcpIssuer = old[0], old[1], old[2], old[3] })
-	geminiURL, geminiKey, mcpClientID, mcpIssuer = gemini, "k", "agent", f.srv.URL+"/app/"
-	ui := httptest.NewServer(nil)
-	defer ui.Close()
-	setupWeb(t, f, ui, p)
+	h := newHarness(t, gemini)
+	f, ui := h.f, h.ui
 
 	// Without a token, or with one for someone else, there's only a pointer
 	// to where to sign in.
@@ -239,30 +147,6 @@ func TestCallOverMCP(t *testing.T) {
 		t.Fatalf("metadata %d %+v", code, meta)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ui.URL + "/mcp",
-		HTTPClient: &http.Client{Transport: bearer(accessToken(t, f, "agent", time.Hour))}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	call := func(name string, args map[string]any) (r aiReport, failed string) {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.IsError {
-			return r, res.Content[0].(*mcp.TextContent).Text
-		}
-		b, _ := json.Marshal(res.StructuredContent)
-		if err := json.Unmarshal(b, &r); err != nil {
-			t.Fatal(err)
-		}
-		return r, ""
-	}
-
 	d, err := callDB()
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +163,7 @@ func TestCallOverMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	search := func(query string) string {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "find_contacts", Arguments: map[string]any{"query": query}})
+		res, err := h.client.CallTool(h.ctx, &mcp.CallToolParams{Name: "find_contacts", Arguments: map[string]any{"query": query}})
 		if err != nil || res.IsError {
 			t.Fatalf("find_contacts: %v %+v", err, res)
 		}
@@ -298,30 +182,37 @@ func TestCallOverMCP(t *testing.T) {
 		t.Fatalf("by name: %+v", found.Contacts)
 	}
 
-	if _, failed := call("place_call", map[string]any{"to": "Nobody", "task": "x"}); !strings.Contains(failed, "no contact") {
+	if _, failed := h.call("place_call", map[string]any{"to": "Nobody", "task": "x"}); !strings.Contains(failed, "no contact") {
 		t.Fatalf("unknown contact: %q", failed)
 	}
-	r, failed := call("place_call", map[string]any{"to": "0300 0000123", "task": "Book a table for 8"})
-	if failed != "" || r.Number != "03000000123" {
+	if _, failed := h.call("place_call", map[string]any{"to": "03000000123"}); !strings.Contains(failed, "task") {
+		t.Fatalf("no task: %q", failed)
+	}
+	if _, failed := h.call("place_call", map[string]any{"to": "03000000123", "mode": "x"}); !strings.Contains(failed, "not one of") {
+		t.Fatalf("unknown mode: %q", failed)
+	}
+	r, failed := h.call("place_call", map[string]any{"to": "0300 0000123", "task": "Book a table for 8"})
+	if failed != "" || r.Number != "03000000123" || r.Mode != "ai" {
 		t.Fatalf("place_call: %+v %q", r, failed)
 	}
-	if s := <-setup; !strings.Contains(s, "Book a table for 8") || !strings.Contains(s, `"models/`+geminiModel+`"`) {
+	if s := <-setup; !strings.Contains(s, "Book a table for 8") || !strings.Contains(s, `"models/`+geminiModel+`"`) ||
+		strings.Contains(s, "person_on_line") {
 		t.Fatalf("setup %s", s)
 	}
-	if _, failed := call("place_call", map[string]any{"to": "03000000123", "task": "x"}); !strings.Contains(failed, "in progress") {
+	if _, failed := h.call("place_call", map[string]any{"to": "03000000123", "task": "x"}); !strings.Contains(failed, "in progress") {
 		t.Fatalf("second call: %q", failed)
 	}
-	r, failed = call("get_call", map[string]any{"id": r.ID, "wait_seconds": 20})
-	if failed != "" || r.Status != "ended" || r.Outcome != "booked for 8" ||
+	r, failed = h.call("get_call", map[string]any{"id": r.ID, "wait_seconds": 20})
+	if failed != "" || r.Status != "ended" || r.Outcome != "booked for 8" || r.Stage != "" ||
 		strings.Join(r.Transcript, "|") != "them: Hello?|you: Is the table free?" {
 		t.Fatalf("get_call: %+v %q", r, failed)
 	}
 	select {
-	case <-bye:
+	case <-h.callee.bye:
 	case <-time.After(time.Second):
 		t.Fatal("no BYE")
 	}
-	if n := heard.Load(); n < 20 {
+	if n := h.callee.got.Load(); n < 20 {
 		t.Errorf("the callee heard %d packets of Gemini's half second, want about 25", n)
 	}
 	var log []callRecord
@@ -349,7 +240,7 @@ func TestGeminiLive(t *testing.T) {
 	if m := os.Getenv("GEMINI_MODEL"); m != "" {
 		geminiModel = m
 	}
-	a, err := newAICall("Ask what time the shop closes.", "")
+	a, err := newAICall("Ask what time the shop closes.", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,11 +258,11 @@ func TestGeminiLive(t *testing.T) {
 		}
 		if n > 8000 && said > 0 {
 			time.Sleep(2 * time.Second)
-			t.Logf("%+v", a.report())
+			t.Logf("%+v", a.transcript)
 			return
 		}
 	}
-	t.Fatalf("nothing said in 30s: %+v", a.report())
+	t.Fatalf("nothing said in 30s: %+v", a.transcript)
 }
 
 func TestResolve(t *testing.T) {

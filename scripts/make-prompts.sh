@@ -24,6 +24,8 @@ gen2() { # English, then Urdu
 gen2 greeting "You have reached this number. Please leave a message after the tone, and press any key when you are done." \
   "آپ نے اس نمبر پر رابطہ کیا ہے۔ براہِ کرم بِیپ کے بعد اپنا پیغام ریکارڈ کریں، اور مکمل ہونے پر کوئی بھی بٹن دبائیں۔" &
 gen2 saved "Your message has been saved." "آپ کا پیغام محفوظ کر لیا گیا ہے۔" &
+gen2 hold "Please hold, connecting you now." \
+  "براہِ کرم لائن پر رہیں، آپ کا رابطہ کروایا جا رہا ہے۔" &
 gen pin "Please enter your pin, then press hash." &
 gen wrong-pin "That pin is not correct. Goodbye." &
 gen no-messages "You have no messages. Goodbye." &
