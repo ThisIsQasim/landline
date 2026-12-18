@@ -40,7 +40,12 @@ func TestPlacedDemo(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/", ui)
 	mux.HandleFunc("POST /demo/place", func(w http.ResponseWriter, r *http.Request) {
-		args := map[string]any{"to": "03000000123", "mode": r.URL.Query().Get("mode"), "task": "Book a table for two at 8"}
+		// With finish, Gemini carries the task out and hangs up by itself.
+		task := "Book a table for two at 8"
+		if r.URL.Query().Has("finish") {
+			task += ". (finish)"
+		}
+		args := map[string]any{"to": "03000000123", "mode": r.URL.Query().Get("mode"), "task": task}
 		res, failed := h.call("place_call", args)
 		if failed != "" {
 			http.Error(w, failed, http.StatusConflict)
@@ -96,9 +101,23 @@ func demoGemini(t *testing.T, screenFor time.Duration) string {
 			}
 			_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"toolCall":{"functionCalls":[{"id":"1","name":"person_on_line","args":{}}]}}`))
 		} else {
+			finish := strings.Contains(string(setup), "(finish)")
+			says := 60.0 // seconds of speech, for listening in
+			if finish {
+				says = 1
+			}
 			time.Sleep(time.Second)
 			_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"serverContent":{"outputTranscription":{"text":"Is a table for two free at 8?"},"modelTurn":{"parts":[{"inlineData":{"data":"`+
-				base64.StdEncoding.EncodeToString(tone(24000, 440, 60))+`"}}]}}}`))
+				base64.StdEncoding.EncodeToString(tone(24000, 440, says))+`"}}]}}}`))
+			if finish {
+				time.Sleep(2 * time.Second)
+				_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"serverContent":{"inputTranscription":{"text":"Yes, we have one at 8. What name should I put it under?"}}}`))
+				time.Sleep(2 * time.Second)
+				_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"serverContent":{"outputTranscription":{"text":"Ann, please. Thank you, goodbye."},"modelTurn":{"parts":[{"inlineData":{"data":"`+
+					base64.StdEncoding.EncodeToString(tone(24000, 440, 1))+`"}}]}}}`))
+				time.Sleep(time.Second)
+				_ = c.Write(ctx, websocket.MessageBinary, []byte(`{"toolCall":{"functionCalls":[{"id":"2","name":"hang_up","args":{"outcome":"Booked a table for two at 8 under Ann."}}]}}`))
+			}
 		}
 		<-ctx.Done()
 	}))

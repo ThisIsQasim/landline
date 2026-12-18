@@ -3,11 +3,11 @@ import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { callerName, duration } from "./lib/format.js";
 
-// The app's files are kept for offline use; sign-in and the API always go to
-// the network, so nothing private is cached.
+// The app's files are kept for offline use; sign-in, the API and download links
+// always go to the network, so nothing private is cached.
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
-registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/auth\//, /^\/api\//, /^\/contacts\//] }));
+registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), { denylist: [/^\/auth\//, /^\/api\//, /^\/contacts\//, /^\/download\//] }));
 
 // A new version takes over when the page says there's no call to cut off.
 self.addEventListener("message", (e) => {

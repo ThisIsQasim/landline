@@ -38,6 +38,7 @@ type placedCall struct {
 	mode   string
 	number string
 	name   string // the contact's, if they have one
+	task   string // for ai: what Gemini was asked to do
 	phone  *Phone
 	ai     *aiCall // nil for hand_over
 	hold   *holdFlow
@@ -57,13 +58,16 @@ type placedCall struct {
 	ended     time.Time
 	heard     [][]byte      // the other party's audio, for a page listening in
 	changed   chan struct{} // closed, and replaced, when the call changes
+	logID     int64         // its call log entry, once it's logged
+	kept      bool          // Gemini's transcript is saved with it
+	onLogged  chan struct{} // closed once it's logged
 }
 
 // newPlaced sets up a call to place in mode, with a, its Gemini session,
 // unless it's a hand_over call.
 func newPlaced(ws *webServer, mode, sub, user, number, name string, a *aiCall) *placedCall {
 	p := &placedCall{id: randHex(8), sub: sub, user: user, mode: mode, number: number, name: name,
-		phone: ws.phone, ai: a, hold: &holdFlow{}, bridge: newBridge(), done: make(chan struct{}), state: "calling", changed: make(chan struct{})}
+		phone: ws.phone, ai: a, hold: &holdFlow{}, bridge: newBridge(), done: make(chan struct{}), state: "calling", changed: make(chan struct{}), onLogged: make(chan struct{})}
 	switch mode {
 	case modeAI:
 		p.inner, p.who = a, "gemini"
@@ -126,10 +130,15 @@ func (p *placedCall) notify(state, detail string) {
 			if p.ai != nil {
 				<-p.ai.done // what came of it, when Gemini was on it to the end
 			}
+			select { // for get_call to give its log entry
+			case <-p.onLogged:
+			case <-time.After(3 * time.Second):
+			}
 			close(p.done)
 			p.mu.Lock()
 			p.signal()
 			p.mu.Unlock()
+			p.keepTranscript()
 		}()
 	}
 }
@@ -401,6 +410,7 @@ type callReport struct {
 	Outcome    string   `json:"outcome,omitempty"`
 	Seconds    float64  `json:"seconds" jsonschema:"connected time"`
 	Transcript []string `json:"transcript,omitempty" jsonschema:"what was said while the voice AI was on the call"`
+	LogID      int64    `json:"log_id,omitempty" jsonschema:"its entry in the call log, once the call has ended: for get_transcript and download"`
 }
 
 func (p *placedCall) report() callReport {
@@ -412,7 +422,7 @@ func (p *placedCall) report() callReport {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r := callReport{ID: p.id, Number: p.number, Name: p.name, Mode: p.mode, Status: p.state, Detail: p.detail,
-		Stage: p.stage, Outcome: outcome, Transcript: transcript}
+		Stage: p.stage, Outcome: outcome, Transcript: transcript, LogID: p.logID}
 	switch {
 	case p.state == "connected":
 		r.Detail = ""
@@ -428,4 +438,44 @@ func (p *placedCall) report() callReport {
 		r.Detail = why
 	}
 	return r
+}
+
+// logged takes the call's log entry, 0 if it wasn't logged, which Gemini's
+// transcript is kept with. It runs on the phone's loop. What Gemini did so
+// far is saved at once, so the entry shows as Gemini's from the start; it's
+// saved again once Gemini is done.
+func (p *placedCall) logged(id int64) {
+	if id != 0 && p.mode == modeAI {
+		p.saveTranscript(id) // before logID is set, so it can't overwrite the final one
+	}
+	p.mu.Lock()
+	p.logID = id
+	p.mu.Unlock()
+	close(p.onLogged)
+	p.keepTranscript()
+}
+
+func (p *placedCall) saveTranscript(id int64) {
+	outcome, _, _ := p.ai.summary()
+	saveTranscript(id, savedTranscript{Task: p.task, Outcome: outcome, Lines: p.ai.lines()})
+}
+
+// keepTranscript saves what Gemini did on the call with its log entry, once
+// the call is logged and Gemini is done with it.
+func (p *placedCall) keepTranscript() {
+	if p.mode != modeAI {
+		return
+	}
+	select {
+	case <-p.done:
+	default:
+		return
+	}
+	p.mu.Lock()
+	id, kept := p.logID, p.kept
+	p.kept = p.kept || id != 0
+	p.mu.Unlock()
+	if id != 0 && !kept {
+		p.saveTranscript(id)
+	}
 }

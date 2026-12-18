@@ -225,6 +225,10 @@ func TestCallOverMCP(t *testing.T) {
 	if len(log) != 1 || log[0].User != "Ann" || log[0].Result != "answered" || len(log[0].Recordings) != 1 {
 		t.Fatalf("call log %+v", log)
 	}
+	if r.LogID != log[0].ID {
+		t.Fatalf("get_call gave log ID %d, the log has %d", r.LogID, log[0].ID)
+	}
+	checkCallLogTools(t, h, log[0].ID, r.Name)
 }
 
 // Against the real Gemini Live API, when GEMINI_API_KEY is set: the session

@@ -30,6 +30,8 @@ type callRecord struct {
 	MessageSeconds float64     `json:"messageSeconds,omitempty"` // how long the message plays
 	Unheard        bool        `json:"unheard,omitempty"`        // the person hasn't played the message
 	New            bool        `json:"new,omitempty"`            // missed since the person last saw Recents
+	Gemini         bool        `json:"gemini,omitempty"`         // Gemini was on the call: its transcript is kept
+	Outcome        string      `json:"outcome,omitempty"`        // what Gemini said came of it
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -86,8 +88,13 @@ func recordFor(c *Call, end time.Time) callRecord {
 }
 
 // logCall logs a finished call, and gives its record; ok is false if it
-// wasn't logged.
+// wasn't logged. Either way, the call's onLog hears its ID, 0 if none.
 func logCall(c *Call, end time.Time) (r callRecord, ok bool) {
+	defer func() {
+		if c.onLog != nil {
+			c.onLog(r.ID)
+		}
+	}()
 	if c.started.IsZero() {
 		return r, false
 	}
@@ -205,6 +212,9 @@ func callDB() (*sql.DB, error) {
 	}
 	if err == nil {
 		err = initPush(d)
+	}
+	if err == nil {
+		err = initTranscripts(d)
 	}
 	if err == nil {
 		err = initContacts(d)

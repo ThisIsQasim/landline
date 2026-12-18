@@ -203,6 +203,23 @@ func (h *harness) call(name string, args map[string]any) (r callReport, failed s
 	return r, ""
 }
 
+// tool calls an MCP tool, decoding its result into out; failed is its error.
+func (h *harness) tool(name string, args map[string]any, out any) (failed string) {
+	h.t.Helper()
+	res, err := h.client.CallTool(h.ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if res.IsError {
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, out); err != nil {
+		h.t.Fatal(err)
+	}
+	return ""
+}
+
 // await follows a call with get_call until ok says it's got where it should.
 func (h *harness) await(id string, ok func(callReport) bool) callReport {
 	h.t.Helper()

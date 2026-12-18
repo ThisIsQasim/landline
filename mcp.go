@@ -29,6 +29,7 @@ type mcpServer struct {
 	phone    *Phone
 	ws       *webServer
 	provider *oidcProvider
+	base     string // the server's public address, for links
 
 	mu    sync.Mutex
 	calls []*placedCall // oldest first
@@ -69,21 +70,22 @@ type endCallArgs struct {
 }
 
 func (ws *webServer) mountMCP(mux *http.ServeMux, base string) {
-	m := &mcpServer{phone: ws.phone, ws: ws, provider: newOIDC(mcpIssuer, mcpClientID, "", "")}
+	m := &mcpServer{phone: ws.phone, ws: ws, base: base, provider: newOIDC(mcpIssuer, mcpClientID, "", "")}
 	s := mcp.NewServer(&mcp.Implementation{Name: "landline", Version: "1.0.0"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "place_call", Description: "Call a phone number, and have a voice AI carry out a task on it, " +
 		"or ring them for the user to talk to in the Landline app (see mode). " +
 		"Returns at once with an ID: follow the call with get_call. This places a real phone call, and only one can be on the line at a time."},
-		tool(m.placeCall))
+		signedIn(m.placeCall))
 	mcp.AddTool(s, &mcp.Tool{Name: "find_contacts", Description: "Search your contacts by name, company or relationship. " +
 		"Relations are listed on the card they belong to: to find who your brother is, search brother, read the related list " +
 		"on your own card, then search that name for their number."},
 		m.findContacts)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_call", Description: "The status, transcript and outcome of a call placed with place_call, " +
 		"and for calls handed to the user, whether they've joined."},
-		tool(m.getCall))
+		signedIn(m.getCall))
 	mcp.AddTool(s, &mcp.Tool{Name: "end_call", Description: "Hang up a call placed with place_call."},
-		tool(m.endCall))
+		signedIn(m.endCall))
+	m.mountCallLog(s, mux)
 
 	meta := base + "/.well-known/oauth-protected-resource/mcp"
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
@@ -113,17 +115,6 @@ func (m *mcpServer) verify(ctx context.Context, token string, _ *http.Request) (
 	}
 	return &auth.TokenInfo{UserID: c.Sub, Expiration: time.Unix(c.Exp, 0),
 		Extra: map[string]any{"name": cmp.Or(c.Name, c.PreferredUsername, c.Email, c.Sub)}}, nil
-}
-
-// tool adapts a handler to the SDK, giving it the signed-in person.
-func tool[A any](f func(ctx context.Context, who *auth.TokenInfo, args A) (callReport, error)) mcp.ToolHandlerFor[A, callReport] {
-	return func(ctx context.Context, req *mcp.CallToolRequest, args A) (*mcp.CallToolResult, callReport, error) {
-		if req.Extra == nil || req.Extra.TokenInfo == nil {
-			return nil, callReport{}, errors.New("not signed in")
-		}
-		r, err := f(ctx, req.Extra.TokenInfo, args)
-		return nil, r, err
-	}
 }
 
 // dialNumber is a number as it's dialled, the way the web app's dialNumber
@@ -323,6 +314,9 @@ func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args place
 	}
 	user, _ := who.Extra["name"].(string)
 	p := newPlaced(m.ws, mode, who.UserID, user, number, name, a)
+	if mode == modeAI {
+		p.task = args.Task
+	}
 	m.phone.do(func() {
 		var c *Call
 		if c, err = m.phone.dial(number, p, p.notify); c != nil {
@@ -332,7 +326,7 @@ func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args place
 				a.call = c
 			}
 			// The user's own call, which any of their pages can join.
-			c.user, c.sub = user, who.UserID
+			c.user, c.sub, c.onLog = user, who.UserID, p.logged
 			if mode == modeAI {
 				c.recordFrom = number
 			}

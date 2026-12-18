@@ -524,3 +524,14 @@ func (a *aiCall) summary() (outcome, why string, transcript []string) {
 	}
 	return a.outcome, a.why, transcript
 }
+
+// lines is what was said on the call, each turn trimmed.
+func (a *aiCall) lines() []line {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]line, 0, len(a.transcript))
+	for _, l := range a.transcript {
+		out = append(out, line{l.Speaker, strings.TrimSpace(l.Text)})
+	}
+	return out
+}

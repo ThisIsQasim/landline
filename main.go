@@ -49,13 +49,14 @@ type Call struct {
 	caller       string       // best caller URI for naming recordings
 	started      time.Time    // for the call log
 	connectedAt  time.Time
-	audioAlerted bool      // HEAL_WEBHOOK already told this call has no audio
-	talkAt       time.Time // incoming: when a web user picked up
-	endDetail    string    // why the call ended, from the first "ended" report
-	number       string    // outgoing: the number dialled
-	recordFrom   string    // record from the answer, naming the files after this number
-	user         string    // who placed the call, or answered it from the web
-	sub          string    // their account, which alone can move the call between devices
+	audioAlerted bool           // HEAL_WEBHOOK already told this call has no audio
+	talkAt       time.Time      // incoming: when a web user picked up
+	endDetail    string         // why the call ended, from the first "ended" report
+	number       string         // outgoing: the number dialled
+	recordFrom   string         // record from the answer, naming the files after this number
+	user         string         // who placed the call, or answered it from the web
+	sub          string         // their account, which alone can move the call between devices
+	onLog        func(id int64) // called with its log entry's ID once it's logged, 0 if it isn't
 
 	// Dialog, for requests we send within the call (BYE, PRACK, ACK).
 	local  string   // our From header value, with our tag

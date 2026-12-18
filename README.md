@@ -77,7 +77,7 @@ Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run
 
 ## AI calls
 
-With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls. It has four tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and a mode), `get_call` (status, transcript and outcome, waiting if asked until the call is answered or ends) and `end_call`.
+With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls. It has seven tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and a mode), `get_call` (status, transcript and outcome, waiting if asked until the call is answered or ends), `end_call`, `get_call_log`, `get_transcript` (a logged AI call's task, outcome and transcript) and `download`. `download` gives a link to a message or recording as a WAV file, which works for 10 minutes without signing in, until the server restarts.
 
 `place_call` has three modes:
 
@@ -85,7 +85,9 @@ With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUB
 - `hand_over`: the call is for you. Once it's answered, the `hold` prompt plays and your devices are notified. Join within a minute or it hangs up.
 - `screened_hand_over`: Gemini listens without speaking and gets through automated menus, then hands the call over as `hand_over` does once a person answers. It hangs up on voicemail without notifying you.
 
-Each call is yours: any of your devices can join it from the banner, as with calls you place. Joining while Gemini has the call listens in, and Take over ends Gemini's part. Calls Gemini is on count against `AI_CALLS_PER_DAY`, and their audio goes to Google.
+Each call is yours: any of your devices can join it from the banner, as with calls you place. Joining while Gemini has the call listens in, and Take over ends Gemini's part. In Recents, an AI call shows its outcome, with the transcript under a tap. Messages and recordings can be shared, or downloaded where the browser can't share files.
+
+Calls Gemini is on count against `AI_CALLS_PER_DAY`, and their audio goes to Google.
 
 Clients sign in with the OIDC provider. Give it a public client with PKCE, an RS256 signing key, the `offline_access` scope and the clients' redirect URIs, and set `MCP_CLIENT_ID` to its ID. Who may place calls is set by the provider's application bindings. In Claude Code:
 

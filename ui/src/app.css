@@ -706,6 +706,30 @@ body:has(.desk) .bar { display: none; }
 .recent .player .delete:disabled { opacity: 0.4; cursor: default; }
 .recent .player .delete svg { width: 18px; height: 18px; fill: currentColor; }
 .recent .player .from-at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
+.recent .player .share {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.recent .player .share svg { width: 20px; height: 20px; fill: currentColor; }
+@media (hover: hover) { .recent .player .share:hover { background: var(--bg); } }
+.recent .player .share:disabled { opacity: 0.4; cursor: default; }
+
+/* What Gemini did on a call: its outcome, and the transcript under a tap. */
+.recent .ai { grid-column: 1 / -1; padding: 6px 0 2px; font-size: 0.9rem; }
+.recent .ai .outcome { margin: 0 0 4px; }
+.recent .ai .outcome b { font-weight: 600; }
+.recent .ai .toggle { border: 0; background: none; padding: 4px 0; color: var(--accent); font: inherit; cursor: pointer; }
+.recent .ai .task { margin: 6px 0 8px; color: var(--muted); }
+.recent .ai .lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.recent .ai .lines li { line-height: 1.35; overflow-wrap: anywhere; }
+.recent .ai .who { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
 
 /* Seek bars: a thin track filled up to a small dot. --p is how far along. */
 .scrub { -webkit-appearance: none; appearance: none; height: 24px; margin: 0; background: transparent; cursor: pointer; }

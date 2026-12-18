@@ -33,6 +33,7 @@
     if (c.seconds > 0) p.push(duration(c.seconds));
     if (c.detail) p.push(c.detail);
     if (c.user && !(short && c.user === me)) p.push(c.user);
+    if (c.gemini) p.push("Gemini");
     return p;
   }
 
@@ -51,14 +52,17 @@
     c.message ? [{ kind: "message", name: c.message, seconds: c.messageSeconds }] : (c.recordings || []).map((r) => ({ kind: "recording", ...r }));
 
   // A row opens when it has more to show: the contact, a number to copy,
-  // earlier calls, a message or a recording.
-  const opensOf = (g) => !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || tracksOf(g.calls[0]).length > 0;
+  // earlier calls, a message, a recording or what Gemini did.
+  const opensOf = (g) =>
+    !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || tracksOf(g.calls[0]).length > 0 || !!g.calls[0].gemini;
 
   // The row opened to show its details, by its group's id: one at a time.
   let open = $state(null);
 
   function toggle(g) {
     open = open === g.id ? null : g.id;
+    // What Gemini did may have been saved after the list was fetched.
+    if (open === g.id && g.calls[0].gemini) loadTranscript(g.calls[0]);
     if (playing && open !== playing.call) stop(); // what plays, plays only in its open row
   }
 
@@ -146,6 +150,77 @@
     }
   }
 
+  // A track as a file, for the share sheet or a download: named for the
+  // call, e.g. "Message from Sara Khan 2026-12-18 1405.wav".
+  const files = new Map(); // fetched, by track name
+  let sharing = $state(null); // the track being fetched to share, by name
+
+  function fileName(c, r) {
+    const d = new Date(new Date(c.time).getTime() + (r.at || 0) * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const when = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
+    const part = c.recordings?.length > 1 ? " part " + (c.recordings.findIndex((x) => x.name === r.name) + 1) : "";
+    const name = (r.kind === "message" ? "Message from " : "Call with ") + who(c.number) + " " + when + part;
+    return name.replace(/[\\/:*?"<>|]/g, "-") + ".wav";
+  }
+
+  async function share(c, r) {
+    let file = files.get(r.name);
+    if (!file) {
+      sharing = r.name;
+      try {
+        const res = await fetch(r.kind === "message" ? "/api/messages/" + encodeURIComponent(r.name) : "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name));
+        if (res.status === 401) return onSignedOut();
+        if (!res.ok) throw new Error(res.status);
+        file = new File([await res.blob()], fileName(c, r), { type: "audio/wav" });
+        files.set(r.name, file);
+      } catch {
+        alert("Couldn't get " + nameOf(c, r) + ". Please try again.");
+        return;
+      } finally {
+        sharing = null;
+      }
+    }
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+      } catch (e) {
+        // Safari may refuse a share that came after a wait: the file is
+        // here now, so the next tap shares it at once.
+        if (e.name === "NotAllowedError") alert("The file is ready. Tap share again to send it.");
+      }
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  // What Gemini did on a call, fetched when it's first shown.
+  let transcripts = $state({}); // by call id: { task, outcome, lines } or "failed"
+  let shownTranscript = $state(null); // the call whose transcript is open
+
+  function toggleTranscript(c) {
+    shownTranscript = shownTranscript === c.id ? null : c.id;
+    if (shownTranscript === c.id && (!transcripts[c.id] || transcripts[c.id] === "failed")) loadTranscript(c);
+  }
+
+  async function loadTranscript(c) {
+    try {
+      const t = await getJSON("/api/calls/" + c.id + "/transcript");
+      transcripts[c.id] = t;
+      c.outcome = t.outcome;
+    } catch (e) {
+      if (e instanceof SignedOut) return onSignedOut();
+      if (!transcripts[c.id]) transcripts[c.id] = "failed";
+    }
+  }
+
+  // Who said a line: Gemini, or the person called.
+  const speaker = (c, l) => (l.speaker === "you" ? "Gemini" : contactOf(c.number)?.name || "Them");
+
   const timeOf = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   // A day's heading: Today, Yesterday, a weekday this week, else the date.
@@ -207,8 +282,8 @@
 
   // The calls by day, and within a day, calls one after another with the
   // same number, direction and missedness make one row, unless one has a
-  // message or recording to play. A
-  // group's id is its oldest call's, which stays put as newer calls arrive.
+  // message or recording to play, or Gemini was on it. A group's id is its
+  // oldest call's, which stays put as newer calls arrive.
   const byDay = $derived.by(() => {
     const out = [];
     for (const c of shown) {
@@ -217,7 +292,7 @@
       if (!day || day.key !== d.toDateString()) out.push((day = { key: d.toDateString(), label: dayLabel(d), groups: [] }));
       const g = day.groups[day.groups.length - 1];
       const first = g?.calls[0];
-      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !tracksOf(first).length && !tracksOf(c).length) {
+      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !tracksOf(first).length && !tracksOf(c).length && !first.gemini && !c.gemini) {
         g.calls.push(c);
         g.id = c.id;
       } else {
@@ -389,6 +464,15 @@
                 />
                 <span class="at">-{duration(Math.ceil(Math.max(0, r.seconds - (current ? at : 0))))}</span>
                 <button
+                  class="share"
+                  aria-label={"Share " + name}
+                  aria-busy={sharing === r.name}
+                  disabled={sharing === r.name}
+                  onclick={(e) => (e.stopPropagation(), share(c, r))}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6 7.3 7.3l1.4 1.4L11 6.4V15h2V6.4l2.3 2.3 1.4-1.4zM5 10v10.5c0 .8.7 1.5 1.5 1.5h11c.8 0 1.5-.7 1.5-1.5V10h-3.5v2H17v8H7v-8h2.5v-2z"/></svg>
+                </button>
+                <button
                   class="delete"
                   aria-label={"Delete " + name}
                   disabled={deleting === r.name}
@@ -412,6 +496,34 @@
               <div class="earlier">
                 Also at
                 {#each g.calls.slice(1) as e, i (e.id)}{i ? ", " : " "}<time datetime={e.time} title={formatWhen(new Date(e.time))}>{timeOf(new Date(e.time))}</time>{#if differs(e, c)}{" (" + differs(e, c) + ")"}{/if}{/each}
+              </div>
+            {/if}
+            {#if c.gemini}
+              {@const t = transcripts[c.id]}
+              {@const showing = shownTranscript === c.id}
+              <div class="ai">
+                {#if c.outcome}<p class="outcome"><b>Outcome:</b> {c.outcome}</p>{/if}
+                <button class="toggle" aria-expanded={showing} onclick={(e) => (e.stopPropagation(), toggleTranscript(c))}>
+                  {showing ? "Hide transcript" : "Show transcript"}
+                </button>
+                {#if showing}
+                  {#if !t}
+                    <p class="task">Loading…</p>
+                  {:else if t === "failed"}
+                    <p class="task">Couldn't load the transcript.</p>
+                  {:else if t}
+                    {#if t.task}<p class="task">Task: {t.task}</p>{/if}
+                    {#if t.lines.length}
+                      <ul class="lines">
+                        {#each t.lines as l, i (i)}
+                          <li><span class="who">{speaker(c, l)}</span>{l.text}</li>
+                        {/each}
+                      </ul>
+                    {:else}
+                      <p class="task">Nothing was said.</p>
+                    {/if}
+                  {/if}
+                {/if}
               </div>
             {/if}
           </div>

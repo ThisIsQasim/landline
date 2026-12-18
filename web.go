@@ -118,6 +118,7 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
 	mux.HandleFunc("GET /api/calls/{id}/recordings/{name}", ws.auth(ws.getRecording))
 	mux.HandleFunc("DELETE /api/calls/{id}/recordings/{name}", ws.auth(ws.sameOrigin(ws.deleteRecording)))
+	mux.HandleFunc("GET /api/calls/{id}/transcript", ws.auth(ws.getTranscript))
 	mux.HandleFunc("GET /api/unread", ws.auth(ws.unread))
 	mux.HandleFunc("GET /api/push", ws.auth(ws.pushKey))
 	mux.HandleFunc("POST /api/push", ws.auth(ws.sameOrigin(ws.subscribe)))
@@ -422,16 +423,24 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 	if after > 0 {
 		limit = 500
 	}
+	writeJSON(w, callList(s.Sub, limit, before, after))
+}
+
+// callList is the call log as the person sub sees it: up to limit calls,
+// newest first, older than before or newer than after, with what each has
+// to play and whether Gemini was on it.
+func callList(sub string, limit int, before, after int64) []callRecord {
 	list := readCallLog(limit, before, after)
 	if list == nil {
 		list = []callRecord{}
 	}
 	if d, err := callDB(); err == nil {
-		withMessages(d, list, heardBy(d, s.Sub))
-		seen := seenCalls(d, s.Sub)
+		withMessages(d, list, heardBy(d, sub))
+		seen := seenCalls(d, sub)
 		for i := range list {
 			list[i].New = list[i].ID > seen && list[i].Direction == "in" && list[i].Result == "missed"
 		}
+		outcomesOf(d, list)
 	}
 	for i := range list {
 		// Recordings deleted since go; the rest say how long they play.
@@ -443,7 +452,7 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 		}
 		list[i].Recordings = kept
 	}
-	writeJSON(w, list)
+	return list
 }
 
 // callRecording is the request's recording, {name} of the call {id}; ok is
@@ -451,19 +460,24 @@ func (ws *webServer) callLog(w http.ResponseWriter, r *http.Request, s *session)
 func callRecording(r *http.Request) (id int64, name string, ok bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	name = r.PathValue("name")
-	if err != nil || !isRecordingName(name) {
+	if err != nil || !hasRecording(id, name) {
 		return 0, "", false
+	}
+	return id, name, true
+}
+
+// hasRecording says whether name is a recording of the call logged as id.
+func hasRecording(id int64, name string) bool {
+	if !isRecordingName(name) {
+		return false
 	}
 	d, err := callDB()
 	if err != nil {
 		log.Printf("call log: %v", err)
-		return 0, "", false
+		return false
 	}
 	var n int
-	if d.QueryRow(`SELECT COUNT(*) FROM recordings WHERE call = ? AND name = ?`, id, name).Scan(&n) != nil || n == 0 {
-		return 0, "", false
-	}
-	return id, name, true
+	return d.QueryRow(`SELECT COUNT(*) FROM recordings WHERE call = ? AND name = ?`, id, name).Scan(&n) == nil && n > 0
 }
 
 // getRecording serves a recording of a call as 16-bit PCM WAV.
@@ -752,4 +766,21 @@ func (ws *webServer) reregister(w http.ResponseWriter, r *http.Request, s *sessi
 		})
 	}
 	writeJSON(w, map[string]bool{"registered": ok})
+}
+
+// getTranscript gives what Gemini was asked to do on a call, what came of
+// it, and what was said.
+func (ws *webServer) getTranscript(w http.ResponseWriter, r *http.Request, s *session) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	t, ok := readTranscript(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	writeJSON(w, t)
 }
