@@ -684,6 +684,7 @@ body:has(.desk) .bar { display: none; }
   height: 32px;
   margin-left: -6px;
   border: 0;
+  padding: 0; /* room for its 24px icon, which would otherwise sit off centre */
   border-radius: 50%;
   background: none;
   color: var(--text);
@@ -717,12 +718,12 @@ body:has(.desk) .bar { display: none; }
   border: 0;
   border-radius: 50%;
   background: none;
-  color: var(--accent);
+  color: var(--muted);
   display: grid;
   place-items: center;
 }
 .recent .player .share svg { width: 20px; height: 20px; fill: currentColor; }
-@media (hover: hover) { .recent .player .share:hover { background: var(--bg); } }
+@media (hover: hover) { .recent .player .share:hover { background: var(--bg); color: var(--text); } }
 .recent .player .share:disabled { opacity: 0.4; cursor: default; }
 
 /* What Gemini did on a call: its outcome, and the transcript under a tap. */
