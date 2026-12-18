@@ -115,6 +115,7 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("DELETE /api/messages/{id}", ws.auth(ws.sameOrigin(ws.deleteMessage)))
 	mux.HandleFunc("POST /api/messages/{id}/heard", ws.auth(ws.sameOrigin(ws.heardMessage)))
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
+	mux.HandleFunc("GET /api/calls/voices", ws.auth(ws.callVoices))
 	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
 	mux.HandleFunc("GET /api/calls/{id}/recordings/{name}", ws.auth(ws.getRecording))
 	mux.HandleFunc("DELETE /api/calls/{id}/recordings/{name}", ws.auth(ws.sameOrigin(ws.deleteRecording)))
@@ -768,7 +769,7 @@ func (ws *webServer) reregister(w http.ResponseWriter, r *http.Request, s *sessi
 	writeJSON(w, map[string]bool{"registered": ok})
 }
 
-// getTranscript gives what Gemini was asked to do on a call, what came of
+// getTranscript gives what the voice AI was asked to do on a call, what came of
 // it, and what was said.
 func (ws *webServer) getTranscript(w http.ResponseWriter, r *http.Request, s *session) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -783,4 +784,16 @@ func (ws *webServer) getTranscript(w http.ResponseWriter, r *http.Request, s *se
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
 	writeJSON(w, t)
+}
+
+// callVoices gives the names of the voice AIs that have been on calls in the
+// log, for Recents to filter by.
+func (ws *webServer) callVoices(w http.ResponseWriter, r *http.Request, s *session) {
+	d, err := callDB()
+	if err != nil {
+		http.Error(w, "the call log is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	writeJSON(w, voicesInLog(d))
 }

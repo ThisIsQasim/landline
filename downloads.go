@@ -12,14 +12,16 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The call log over MCP: the calls, Gemini's transcripts, and links to
+// The call log over MCP: the calls, the voice AI's transcripts, and links to
 // download recordings and messages. A link works without signing in, for a
 // while: it's signed with a key that lasts as long as the server does.
 
@@ -77,8 +79,11 @@ func download(w http.ResponseWriter, r *http.Request) {
 }
 
 type callLogArgs struct {
-	Limit  int   `json:"limit,omitempty" jsonschema:"how many calls, at most 50 (20 if not given)"`
-	Before int64 `json:"before,omitempty" jsonschema:"only calls older than this ID, for the next page"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"how many calls, at most 50 (20 if not given)"`
+	Before  int64    `json:"before,omitempty" jsonschema:"only calls older than this ID, for the next page"`
+	VoiceAI string   `json:"voice_ai,omitempty" jsonschema:"only calls this voice AI was on, by the name get_call_log gives"`
+	Search  string   `json:"search,omitempty" jsonschema:"only calls with a contact, company, person or number matching this: words match the start of a name's words, digits part of the number"`
+	Filters []string `json:"filters,omitempty" jsonschema:"only calls that are all of these: missed, voicemail (left a message), unheard (a message not played yet), recorded, transcript (the voice AI kept one), incoming, outgoing, mine (placed or answered by you), agent (placed over MCP in any mode), ai, hand_over, screened_hand_over (placed over MCP in that mode), known (a contact), unknown, corporate (a company's number)"`
 }
 
 type logTrack struct {
@@ -97,7 +102,9 @@ type logEntry struct {
 	Detail     string     `json:"detail,omitempty"`
 	Seconds    float64    `json:"seconds" jsonschema:"connected time"`
 	User       string     `json:"user,omitempty" jsonschema:"who placed or answered it in the Landline app, or had it placed over MCP"`
-	Gemini     bool       `json:"gemini,omitempty" jsonschema:"the voice AI was on the call: get_transcript has what was said"`
+	Agent      string     `json:"agent,omitempty" jsonschema:"placed by an assistant over MCP, in this place_call mode"`
+	VoiceAI    string     `json:"voice_ai,omitempty" jsonschema:"the voice AI that was on the call, by name"`
+	Transcript bool       `json:"transcript,omitempty" jsonschema:"get_transcript has what was said"`
 	Outcome    string     `json:"outcome,omitempty" jsonschema:"what the voice AI said came of it"`
 	Message    *logTrack  `json:"message,omitempty" jsonschema:"the voicemail message the caller left"`
 	Recordings []logTrack `json:"recordings,omitempty" jsonschema:"the call recorded, a part each"`
@@ -115,6 +122,7 @@ type transcriptReport struct {
 	ID         int64    `json:"id"`
 	Number     string   `json:"number"`
 	Name       string   `json:"name,omitempty"`
+	VoiceAI    string   `json:"voice_ai" jsonschema:"the voice AI that was on the call, by name"`
 	Task       string   `json:"task,omitempty" jsonschema:"what the voice AI was asked to do"`
 	Outcome    string   `json:"outcome,omitempty"`
 	Transcript []string `json:"transcript" jsonschema:"what was said, each turn as speaker: text, where you is the voice AI and them the other side"`
@@ -135,7 +143,8 @@ type downloadLink struct {
 
 func (m *mcpServer) mountCallLog(s *mcp.Server, mux *http.ServeMux) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_call_log", Description: "Recent calls on the line, newest first: who, when, what happened, " +
-		"and what each has kept: a voicemail message, recordings, or the voice AI's transcript."},
+		"and what each has kept: a voicemail message, recordings, or the voice AI's transcript. " +
+		"Search by name or number, and filter it."},
 		signedIn(m.getCallLog))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_transcript", Description: "What the voice AI was asked to do on a call in the call log, " +
 		"what came of it, and what was said."},
@@ -159,7 +168,7 @@ func signedIn[A, R any](f func(ctx context.Context, who *auth.TokenInfo, args A)
 }
 
 func (m *mcpServer) getCallLog(_ context.Context, who *auth.TokenInfo, args callLogArgs) (callLog, error) {
-	limit := args.Limit
+	limit := min(args.Limit, 50)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -168,18 +177,94 @@ func (m *mcpServer) getCallLog(_ context.Context, who *auth.TokenInfo, args call
 	if err != nil {
 		return out, errors.New("the call log is unavailable")
 	}
-	for _, c := range callList(who.UserID, min(limit, 50), args.Before, 0) {
-		e := logEntry{ID: c.ID, Time: c.Time, Direction: c.Direction, Number: c.Number, Name: contactName(d, who.UserID, c.Number),
-			Result: c.Result, Detail: c.Detail, Seconds: c.Seconds, User: c.User, Gemini: c.Gemini, Outcome: c.Outcome}
-		if c.Message != "" {
-			e.Message = &logTrack{Name: c.Message, Seconds: c.MessageSeconds}
+	me, _ := who.Extra["name"].(string)
+	tests := map[string]func(c callRecord, name, org string) bool{
+		"missed":     func(c callRecord, _, _ string) bool { return c.Result == "missed" },
+		"voicemail":  func(c callRecord, _, _ string) bool { return c.Result == "message" },
+		"unheard":    func(c callRecord, _, _ string) bool { return c.Unheard },
+		"recorded":   func(c callRecord, _, _ string) bool { return len(c.Recordings) > 0 },
+		"transcript": func(c callRecord, _, _ string) bool { return c.Transcript },
+		"incoming":   func(c callRecord, _, _ string) bool { return c.Direction == "in" },
+		"outgoing":   func(c callRecord, _, _ string) bool { return c.Direction == "out" },
+		"mine":       func(c callRecord, _, _ string) bool { return me != "" && c.User == me },
+		"agent":      func(c callRecord, _, _ string) bool { return c.Agent != "" },
+		modeAI:       func(c callRecord, _, _ string) bool { return c.Agent == modeAI },
+		modeHandOver: func(c callRecord, _, _ string) bool { return c.Agent == modeHandOver },
+		modeScreened: func(c callRecord, _, _ string) bool { return c.Agent == modeScreened },
+		"known":      func(_ callRecord, name, _ string) bool { return name != "" },
+		"unknown":    func(_ callRecord, name, _ string) bool { return name == "" },
+		"corporate":  func(_ callRecord, name, org string) bool { return name != "" && strings.EqualFold(name, org) },
+	}
+	for _, f := range args.Filters {
+		if tests[f] == nil {
+			return out, fmt.Errorf("%q isn't a filter: use missed, voicemail, unheard, recorded, transcript, incoming, outgoing, mine, agent, ai, hand_over, screened_hand_over, known, unknown or corporate", f)
 		}
-		for _, r := range c.Recordings {
-			e.Recordings = append(e.Recordings, logTrack{Name: r.Name, At: r.At, Seconds: r.Seconds})
+	}
+	// Filtered, the calls that match may be far apart: read on through the
+	// log a page at a time until there are enough.
+	before := args.Before
+	for len(out.Calls) < limit {
+		page := callList(who.UserID, 100, before, 0)
+		for _, c := range page {
+			name, org := contactCard(d, who.UserID, c.Number)
+			if !searchMatches(args.Search, c, name, org) || args.VoiceAI != "" && !strings.EqualFold(c.Voice, args.VoiceAI) || !all(args.Filters, func(f string) bool { return tests[f](c, name, org) }) {
+				continue
+			}
+			e := logEntry{ID: c.ID, Time: c.Time, Direction: c.Direction, Number: c.Number, Name: name,
+				Result: c.Result, Detail: c.Detail, Seconds: c.Seconds, User: c.User, Agent: c.Agent, VoiceAI: c.Voice, Transcript: c.Transcript, Outcome: c.Outcome}
+			if c.Message != "" {
+				e.Message = &logTrack{Name: c.Message, Seconds: c.MessageSeconds}
+			}
+			for _, r := range c.Recordings {
+				e.Recordings = append(e.Recordings, logTrack{Name: r.Name, At: r.At, Seconds: r.Seconds})
+			}
+			if out.Calls = append(out.Calls, e); len(out.Calls) == limit {
+				break
+			}
 		}
-		out.Calls = append(out.Calls, e)
+		if len(page) < 100 {
+			break
+		}
+		before = page[len(page)-1].ID
 	}
 	return out, nil
+}
+
+func all(list []string, ok func(string) bool) bool {
+	for _, s := range list {
+		if !ok(s) {
+			return false
+		}
+	}
+	return true
+}
+
+// searchMatches says whether a call matches a search, as Recents' does: its
+// digits are part of the number, or each word starts a word of the
+// contact's name, their company or who took the call.
+func searchMatches(q string, c callRecord, name, org string) bool {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return true
+	}
+	if digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, q); len(digits) >= 3 && (strings.Contains(c.Number, digits) || strings.Contains(numberKey(c.Number), digits) || strings.Contains(dialNumber(c.Number), dialNumber(q))) {
+		return true
+	}
+	var words []string
+	for _, s := range []string{name, org, c.User} {
+		words = append(words, strings.Fields(strings.ToLower(s))...)
+	}
+	for _, w := range strings.Fields(q) {
+		if !slices.ContainsFunc(words, func(x string) bool { return strings.HasPrefix(x, w) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // loggedCall is the call with id in the call log, as sub sees it.
@@ -197,9 +282,9 @@ func (m *mcpServer) getTranscript(_ context.Context, who *auth.TokenInfo, args t
 	}
 	t, ok := readTranscript(c.ID)
 	if !ok {
-		return transcriptReport{}, errors.New("the voice AI wasn't on that call, so there's no transcript")
+		return transcriptReport{}, errors.New("there's no transcript of that call: only calls placed in ai mode have one")
 	}
-	r := transcriptReport{ID: c.ID, Number: c.Number, Task: t.Task, Outcome: t.Outcome, Transcript: []string{}}
+	r := transcriptReport{ID: c.ID, Number: c.Number, VoiceAI: c.Voice, Task: t.Task, Outcome: t.Outcome, Transcript: []string{}}
 	if d, err := callDB(); err == nil {
 		r.Name = contactName(d, who.UserID, c.Number)
 	}

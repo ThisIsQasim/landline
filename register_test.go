@@ -99,7 +99,7 @@ func TestReregisterFromWeb(t *testing.T) {
 // A call refused with 403 has the line register again at the next tick.
 func TestForbiddenCallReregisters(t *testing.T) {
 	p, _ := testPhone(t, 0)
-	p.call = nil
+	p.call, p.lastCall = nil, nil
 	p.regAt = time.Now().Add(time.Hour)
 	c := &Call{outgoing: true, callID: "out@x", inviteCSeq: 1, state: "calling"}
 	p.call = c

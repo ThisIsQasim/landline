@@ -326,7 +326,7 @@ func (m *mcpServer) placeCall(_ context.Context, who *auth.TokenInfo, args place
 				a.call = c
 			}
 			// The user's own call, which any of their pages can join.
-			c.user, c.sub, c.onLog = user, who.UserID, p.logged
+			c.user, c.sub, c.onLog, c.agent, c.voice = user, who.UserID, p.logged, mode, p.voice()
 			if mode == modeAI {
 				c.recordFrom = number
 			}

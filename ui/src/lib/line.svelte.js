@@ -5,9 +5,10 @@
 //   user: who answered or placed the call
 //   talk: when the call was answered, in Unix ms; 0 before
 //   mine: the call is this page's user's, which they can move here
-//   who: for a call an assistant placed, who has it: gemini (carrying out a
+//   who: for a call an assistant placed, who has it: ai (carrying out a
 //     task) or screening, when joining listens in; waiting, for the user to
 //     join; or you, a page
+//   voice: what the voice AI on such a call goes by
 //   sip: registered or down, or "" before the server has said
 //   since: when sip last changed, in Unix ms
 //   log: the newest call log entry's ID, changing as calls end
@@ -15,7 +16,7 @@
 //     it yet), up, or down (lost, reconnecting)
 //   started: when the server started, which changes with every deploy and
 //     every change to its settings
-export const line = $state({ id: "", state: "idle", number: "", user: "", talk: 0, mine: false, who: "", sip: "", since: 0, log: 0, link: "connecting", started: "" });
+export const line = $state({ id: "", state: "idle", number: "", user: "", talk: 0, mine: false, who: "", voice: "", sip: "", since: 0, log: 0, link: "connecting", started: "" });
 
 // The server pings every 15 seconds; three missed pings mean the stream is
 // dead even if the browser hasn't noticed (a sleeping laptop, a lost network).
@@ -113,6 +114,7 @@ export function watchLine() {
     line.user = s.user || "";
     line.mine = !!s.mine;
     line.who = s.who || "";
+    line.voice = s.voice || "";
     line.talk = s.talk || 0;
     line.sip = s.sip || "";
     line.since = s.since || 0;

@@ -23,6 +23,10 @@ import (
 
 const geminiEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
+// voiceName is what the voice AI goes by on pages and in the call log. Each
+// transcript keeps the name it was made with.
+const voiceName = "Gemini"
+
 var (
 	geminiURL = geminiEndpoint
 
@@ -86,11 +90,12 @@ func aiTools(screen bool) []any {
 
 // line is a transcript entry: who spoke, and what they said.
 type line struct {
-	Speaker string `json:"speaker"` // you (Gemini), them
+	Speaker string `json:"speaker"` // you (the voice AI), them
 	Text    string `json:"text"`
 }
 
 type aiCall struct {
+	name     string           // what the voice AI goes by: voiceName
 	screen   bool             // only listening, to hand the call over once a person answers
 	onPerson func(why string) // screening: hand the call over
 	maxFor   time.Duration
@@ -124,7 +129,7 @@ type aiCall struct {
 // out, or with screen, finding out whether a person answers, the task only
 // directions for getting through menus.
 func newAICall(task, language string, screen bool) (*aiCall, error) {
-	a := &aiCall{screen: screen, state: "calling", maxFor: aiMaxCall,
+	a := &aiCall{name: voiceName, screen: screen, state: "calling", maxFor: aiMaxCall,
 		toGemini: make(chan []byte, 100), done: make(chan struct{}), reported: make(chan struct{})}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)

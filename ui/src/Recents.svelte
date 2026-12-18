@@ -33,7 +33,7 @@
     if (c.seconds > 0) p.push(duration(c.seconds));
     if (c.detail) p.push(c.detail);
     if (c.user && !(short && c.user === me)) p.push(c.user);
-    if (c.gemini) p.push("Gemini");
+    if (c.voice) p.push(c.voice);
     return p;
   }
 
@@ -52,17 +52,17 @@
     c.message ? [{ kind: "message", name: c.message, seconds: c.messageSeconds }] : (c.recordings || []).map((r) => ({ kind: "recording", ...r }));
 
   // A row opens when it has more to show: the contact, a number to copy,
-  // earlier calls, a message, a recording or what Gemini did.
+  // earlier calls, a message, a recording or what the voice AI did.
   const opensOf = (g) =>
-    !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || tracksOf(g.calls[0]).length > 0 || !!g.calls[0].gemini;
+    !!contactOf(g.calls[0].number) || dialable.test(g.calls[0].number) || g.calls.length > 1 || tracksOf(g.calls[0]).length > 0 || !!g.calls[0].transcript;
 
   // The row opened to show its details, by its group's id: one at a time.
   let open = $state(null);
 
   function toggle(g) {
     open = open === g.id ? null : g.id;
-    // What Gemini did may have been saved after the list was fetched.
-    if (open === g.id && g.calls[0].gemini) loadTranscript(g.calls[0]);
+    // What the voice AI did may have been saved after the list was fetched.
+    if (open === g.id && g.calls[0].transcript) loadTranscript(g.calls[0]);
     if (playing && open !== playing.call) stop(); // what plays, plays only in its open row
   }
 
@@ -198,7 +198,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
 
-  // What Gemini did on a call, fetched when it's first shown.
+  // What the voice AI did on a call, fetched when it's first shown.
   let transcripts = $state({}); // by call id: { task, outcome, lines } or "failed"
   let shownTranscript = $state(null); // the call whose transcript is open
 
@@ -218,8 +218,8 @@
     }
   }
 
-  // Who said a line: Gemini, or the person called.
-  const speaker = (c, l) => (l.speaker === "you" ? "Gemini" : contactOf(c.number)?.name || "Them");
+  // Who said a line: the voice AI, or the person called.
+  const speaker = (c, l) => (l.speaker === "you" ? c.voice || "Voice AI" : contactOf(c.number)?.name || "Them");
 
   const timeOf = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -239,50 +239,73 @@
   // The search and the filters on: a call shows when it matches them all.
   let query = $state("");
   let on = $state([]);
-  const filters = [
+  // The voice AIs that have been on calls in the log, each a filter: the
+  // server's list, and any in calls loaded since.
+  let logVoices = $state([]);
+  const voices = $derived([...new Set([...logVoices, ...(list || []).map((c) => c.voice).filter(Boolean)])].sort());
+  const voiceIds = $derived(voices.map((v) => "voice:" + v));
+  const filters = $derived([
     { id: "missed", label: "Missed" },
     { id: "voicemail", label: "Voicemail" },
     { id: "unheard", label: "Unheard" },
     { id: "recorded", label: "Recorded" },
+    { id: "transcript", label: "Transcribed" },
     { id: "in", label: "Incoming" },
     { id: "out", label: "Outgoing" },
     { id: "mine", label: "Mine" },
+    ...voices.map((v) => ({ id: "voice:" + v, label: v })),
+    { id: "hand_over", label: "Hand over" },
+    { id: "screened_hand_over", label: "Screened" },
     { id: "known", label: "Known" },
     { id: "unknown", label: "Unknown" },
     { id: "business", label: "Corporates" },
-  ];
+  ]);
   // Missed calls and messages have no one of ours on them, and come in;
-  // calls that left a message weren't recorded.
-  const clashes = {
-    missed: ["voicemail", "unheard", "out", "mine"],
-    voicemail: ["missed", "out", "mine", "recorded"],
-    unheard: ["missed", "out", "mine", "recorded"],
-    recorded: ["voicemail", "unheard"],
-    in: ["out"],
-    out: ["in", "missed", "voicemail", "unheard"],
-    mine: ["missed", "voicemail", "unheard"],
-    known: ["unknown"],
-    unknown: ["known", "business"],
-    business: ["unknown"],
-  };
+  // calls that left a message weren't recorded. An assistant's calls go out,
+  // each placed in one mode: hand_over has no voice AI on it, a call has one
+  // voice AI at most, and only calls it carried out keep a transcript.
+  const clashes = $derived.by(() => {
+    const assistant = [...voiceIds, "hand_over", "screened_hand_over", "transcript"];
+    const incoming = ["missed", "voicemail", "unheard", "in"];
+    return {
+      missed: ["voicemail", "unheard", "out", "mine", ...assistant],
+      voicemail: ["missed", "out", "mine", "recorded", ...assistant],
+      unheard: ["missed", "out", "mine", "recorded", ...assistant],
+      recorded: ["voicemail", "unheard"],
+      in: ["out", ...assistant],
+      out: ["in", "missed", "voicemail", "unheard"],
+      mine: ["missed", "voicemail", "unheard"],
+      ...Object.fromEntries(voiceIds.map((v) => [v, [...incoming, "hand_over", ...voiceIds.filter((o) => o !== v)]])),
+      hand_over: [...incoming, ...voiceIds, "screened_hand_over", "transcript"],
+      screened_hand_over: [...incoming, "hand_over", "transcript"],
+      transcript: [...incoming, "hand_over", "screened_hand_over"],
+      known: ["unknown"],
+      unknown: ["known", "business"],
+      business: ["unknown"],
+    };
+  });
   const tests = {
     missed,
     voicemail: (c) => c.result === "message",
     unheard: (c) => !!c.unheard,
     recorded: (c) => !!c.recordings?.length,
+    transcript: (c) => !!c.transcript,
     in: (c) => c.direction === "in",
     out: (c) => c.direction === "out",
     mine: (c) => !!me && c.user === me,
+    hand_over: (c) => c.agent === "hand_over",
+    screened_hand_over: (c) => c.agent === "screened_hand_over",
     known: (c) => !!contactOf(c.number),
     unknown: (c) => !contactOf(c.number),
     business: (c) => !!contactOf(c.number)?.business,
   };
+  const test = (f) => (f.startsWith("voice:") ? (c) => c.voice === f.slice(6) : tests[f]);
   const filtering = $derived(!!query.trim() || on.length > 0);
-  const shown = $derived(filtering ? (list || []).filter((c) => on.every((f) => tests[f](c)) && matchesSearch(query, c.number, [c.user])) : list || []);
+  const shown = $derived(filtering ? (list || []).filter((c) => on.every((f) => test(f)(c)) && matchesSearch(query, c.number, [c.user])) : list || []);
 
   // The calls by day, and within a day, calls one after another with the
   // same number, direction and missedness make one row, unless one has a
-  // message or recording to play, or Gemini was on it. A group's id is its
+  // message, recording or transcript to show. A group's id is its
   // oldest call's, which stays put as newer calls arrive.
   const byDay = $derived.by(() => {
     const out = [];
@@ -292,7 +315,7 @@
       if (!day || day.key !== d.toDateString()) out.push((day = { key: d.toDateString(), label: dayLabel(d), groups: [] }));
       const g = day.groups[day.groups.length - 1];
       const first = g?.calls[0];
-      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !tracksOf(first).length && !tracksOf(c).length && !first.gemini && !c.gemini) {
+      if (first && first.number === c.number && first.direction === c.direction && missed(first) === missed(c) && !tracksOf(first).length && !tracksOf(c).length && !first.transcript && !c.transcript) {
         g.calls.push(c);
         g.id = c.id;
       } else {
@@ -318,6 +341,7 @@
         const fresh = newer.filter((c) => c.id > list[0].id);
         if (fresh.length) list = [...fresh, ...list];
       } else {
+        getJSON("/api/calls/voices").then((v) => (logVoices = v), () => {});
         const first = await getJSON("/api/calls");
         list = first;
         more = first.length === page;
@@ -498,7 +522,7 @@
                 {#each g.calls.slice(1) as e, i (e.id)}{i ? ", " : " "}<time datetime={e.time} title={formatWhen(new Date(e.time))}>{timeOf(new Date(e.time))}</time>{#if differs(e, c)}{" (" + differs(e, c) + ")"}{/if}{/each}
               </div>
             {/if}
-            {#if c.gemini}
+            {#if c.transcript}
               {@const t = transcripts[c.id]}
               {@const showing = shownTranscript === c.id}
               <div class="ai">

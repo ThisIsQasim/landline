@@ -6,7 +6,7 @@ import (
 	"log"
 )
 
-// What Gemini did on an AI call, kept with the call's log entry: the task it
+// What the voice AI did on an AI call, kept with the call's log entry: the task it
 // was given, what came of it, and what was said.
 
 type savedTranscript struct {
@@ -25,7 +25,7 @@ func initTranscripts(d *sql.DB) error {
 	return err
 }
 
-// saveTranscript keeps what Gemini did on the call logged as id.
+// saveTranscript keeps what the voice AI did on the call logged as id.
 func saveTranscript(id int64, t savedTranscript) {
 	d, err := callDB()
 	if err != nil {
@@ -42,8 +42,8 @@ func saveTranscript(id int64, t savedTranscript) {
 	}
 }
 
-// readTranscript is what Gemini did on the call logged as id; ok is false
-// if it wasn't on it.
+// readTranscript is what the voice AI did on the call logged as id; ok is
+// false if there's no transcript.
 func readTranscript(id int64) (t savedTranscript, ok bool) {
 	d, err := callDB()
 	if err != nil {
@@ -64,7 +64,8 @@ func readTranscript(id int64) (t savedTranscript, ok bool) {
 	return t, true
 }
 
-// outcomesOf marks the calls in list Gemini was on, with what came of them.
+// outcomesOf marks the calls in list that have a transcript, with what came
+// of them.
 func outcomesOf(d *sql.DB, list []callRecord) {
 	if len(list) == 0 {
 		return
@@ -85,7 +86,7 @@ func outcomesOf(d *sql.DB, list []callRecord) {
 	rows.Close()
 	for i := range list {
 		if outcome, ok := got[list[i].ID]; ok {
-			list[i].Gemini, list[i].Outcome = true, outcome
+			list[i].Transcript, list[i].Outcome = true, outcome
 		}
 	}
 }

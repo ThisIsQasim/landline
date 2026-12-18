@@ -11,9 +11,9 @@ import (
 // like a call they dialled: any of their pages can join it, move it, record
 // it and hang it up. Who has the call changes as it goes:
 //
-//   - gemini: Gemini carries out a task. A page that joins listens in, and
+//   - ai: the voice AI carries out a task. A page that joins listens in, and
 //     can take the call over.
-//   - screening: Gemini listens for a person, and gets through menus. A page
+//   - screening: the voice AI listens for a person, and gets through menus. A page
 //     that joins listens in, and can take the call over.
 //   - waiting: the call is for the user, who hasn't joined. Once it's
 //     answered, the hold recording plays, then it waits for them until
@@ -49,7 +49,7 @@ type placedCall struct {
 
 	mu        sync.Mutex
 	inner     Flow   // what the call's audio connects to now
-	who       string // gemini, screening, waiting, you
+	who       string // ai, screening, waiting, you
 	stage     string // for get_call: waiting, joined, taken-over, missed
 	pushed    bool   // the user was told the call was picked up
 	state     string // calling, ringing, connected, ended
@@ -70,7 +70,7 @@ func newPlaced(ws *webServer, mode, sub, user, number, name string, a *aiCall) *
 		phone: ws.phone, ai: a, hold: &holdFlow{}, bridge: newBridge(), done: make(chan struct{}), state: "calling", changed: make(chan struct{}), onLogged: make(chan struct{})}
 	switch mode {
 	case modeAI:
-		p.inner, p.who = a, "gemini"
+		p.inner, p.who = a, "ai"
 	case modeScreened:
 		p.inner, p.who = a, "screening"
 		a.onPerson = p.handOver
@@ -204,7 +204,7 @@ func (p *placedCall) handOver(string) {
 }
 
 // pageJoined gives the call to a page of the user's that joined it, if the
-// call was waiting for them. A page joining Gemini's call listens in.
+// call was waiting for them. A page joining the voice AI's call listens in.
 func (p *placedCall) pageJoined() {
 	if !p.switchTo("you", "joined", "waiting") {
 		return
@@ -217,13 +217,21 @@ func (p *placedCall) pageJoined() {
 	}
 }
 
-// takeOver gives the user Gemini's call.
+// takeOver gives the user the voice AI's call.
 func (p *placedCall) takeOver() bool {
-	if !p.switchTo("you", "taken-over", "gemini", "screening") {
+	if !p.switchTo("you", "taken-over", "ai", "screening") {
 		return false
 	}
 	p.ai.release()
 	return true
+}
+
+// voice is what the voice AI on the call goes by, "" on a hand_over call.
+func (p *placedCall) voice() string {
+	if p.ai == nil {
+		return ""
+	}
+	return p.ai.name
 }
 
 func (p *placedCall) whoNow() string {
@@ -289,9 +297,9 @@ func (p *placedCall) changes() <-chan struct{} {
 	return p.changed
 }
 
-// listening says whether a page can only listen in: Gemini has the call.
+// listening says whether a page can only listen in: the voice AI has the call.
 // It's called with p.mu held.
-func (p *placedCall) listening() bool { return p.who == "gemini" || p.who == "screening" }
+func (p *placedCall) listening() bool { return p.who == "ai" || p.who == "screening" }
 
 // The call's Flow passes to whoever has the call, and while Gemini has it,
 // sends a page listening in both sides.

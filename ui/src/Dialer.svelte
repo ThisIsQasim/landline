@@ -29,11 +29,12 @@
     if (!call.active) showKeys = false;
   });
 
-  // Listening in on Gemini, the keypad is Gemini's, not the page's.
+  // Listening in on the voice AI, the keypad belongs to it, not the page.
   $effect(() => {
     if (listening()) showKeys = false;
   });
-  const agentNote = { gemini: "Gemini is on this call", screening: "Gemini is screening this call" };
+  const voice = $derived(call.voice || "The voice AI");
+  const agentNote = $derived({ ai: `${voice} is on this call`, screening: `${voice} is screening this call` });
 
   function press(d) {
     if (held) {

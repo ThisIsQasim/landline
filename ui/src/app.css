@@ -456,7 +456,7 @@ html.keyboard main.has-tabs { padding-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) { .avatar.pulse { animation: none; } }
 .incall-number { font-size: 1.9rem; font-weight: 500; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
 .incall .status { font-size: 1.05rem; }
-/* Listening in while Gemini has the call. */
+/* Listening in while the voice AI has the call. */
 .incall .agent-note { margin-top: -4px; color: var(--muted); font-size: 0.9rem; }
 .sent-keys { min-height: 1.6em; font-size: 1.3rem; letter-spacing: 0.15em; color: var(--muted); }
 .key:disabled { opacity: 0.45; cursor: default; }
@@ -726,7 +726,7 @@ body:has(.desk) .bar { display: none; }
 @media (hover: hover) { .recent .player .share:hover { background: var(--bg); color: var(--text); } }
 .recent .player .share:disabled { opacity: 0.4; cursor: default; }
 
-/* What Gemini did on a call: its outcome, and the transcript under a tap. */
+/* What the voice AI did on a call: its outcome, and the transcript under a tap. */
 .recent .ai { grid-column: 1 / -1; padding: 6px 0 2px; font-size: 0.9rem; }
 .recent .ai .outcome { margin: 0 0 4px; }
 .recent .ai .outcome b { font-weight: 600; }

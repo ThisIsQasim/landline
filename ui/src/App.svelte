@@ -89,9 +89,9 @@
       .filter(Boolean)
       .join(" · "),
   );
-  // The user's own call that Gemini has: joining it listens in.
-  const geminiHas = $derived(line.who === "gemini" || line.who === "screening");
-  const joinLabel = $derived(geminiHas ? "Listen in" : line.who === "waiting" ? "Join" : "Move here");
+  // The user's own call that the voice AI has: joining it listens in.
+  const aiHas = $derived(line.who === "ai" || line.who === "screening");
+  const joinLabel = $derived(aiHas ? "Listen in" : line.who === "waiting" ? "Join" : "Move here");
   let now = $state(Date.now());
   $effect(() => {
     if (!inUse || !line.talk) return;
@@ -517,7 +517,7 @@
   {/if}
   {#if inUse && line.mine}
     <button class="banner oncall" onclick={moveHere}>
-      <span>{geminiHas ? "Gemini · " : ""}{inUseText}</span>
+      <span>{aiHas && line.voice ? line.voice + " · " : ""}{inUseText}</span>
       <span>{joinLabel}</span>
     </button>
   {:else if inUse}

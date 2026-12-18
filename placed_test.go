@@ -124,7 +124,7 @@ func newHarness(t *testing.T, gemini string) *harness { return newHarnessOn(t, g
 // newHarnessOn serves the web UI on addr, or on any free port with "".
 func newHarnessOn(t *testing.T, gemini, addr string) *harness {
 	p, _ := testPhone(t, 0)
-	p.call = nil
+	p.call, p.lastCall = nil, nil // its sample call, which isn't to be logged
 	h := &harness{t: t, p: p, callee: newCallee(t)}
 	p.proxy, p.user = h.callee.addr, "u"
 	p.incoming, p.cmds = make(chan inbound, 64), make(chan func(), 16)
@@ -439,6 +439,13 @@ func TestHandOverCall(t *testing.T) {
 	if r.Stage != "joined" || r.Seconds < 1 {
 		t.Fatalf("ended %+v", r)
 	}
+	// Waiting for the end, as an agent does, gives its log entry.
+	r, _ = h.call("get_call", map[string]any{"id": r.ID, "wait_seconds": 10})
+	var cl callLog
+	if h.tool("get_call_log", map[string]any{"limit": 1}, &cl) != "" || len(cl.Calls) != 1 || cl.Calls[0].ID != r.LogID ||
+		cl.Calls[0].Agent != "hand_over" || cl.Calls[0].VoiceAI != "" {
+		t.Fatalf("logged %+v, log ID %d", cl, r.LogID)
+	}
 	if n := bob.Load(); n != 0 {
 		t.Fatalf("Bob was told %d times about Ann's call", n)
 	}
@@ -485,6 +492,10 @@ func TestHandOverCall(t *testing.T) {
 	}
 	if n := nextPush(t, ann); n.Kind != "hungup" || n.Tag != "placed-"+r.ID {
 		t.Fatalf("told %+v", n)
+	}
+	// Logged, though it may have begun and ended between two of the phone's ticks.
+	if r, _ = h.call("get_call", map[string]any{"id": r.ID, "wait_seconds": 10}); r.LogID == 0 {
+		t.Fatalf("not logged: %+v", r)
 	}
 }
 
@@ -588,6 +599,13 @@ func TestScreenedHandOver(t *testing.T) {
 		if r.Outcome != "voicemail" || r.Stage != "" {
 			t.Fatalf("ended %+v", r)
 		}
+		// Logged with the voice AI that screened it, which keeps no transcript.
+		r, _ = h.call("get_call", map[string]any{"id": r.ID, "wait_seconds": 10})
+		var cl callLog
+		if h.tool("get_call_log", map[string]any{"filters": []string{"screened_hand_over"}}, &cl) != "" || len(cl.Calls) != 1 || cl.Calls[0].ID != r.LogID ||
+			cl.Calls[0].VoiceAI != voiceName || cl.Calls[0].Transcript {
+			t.Fatalf("logged %+v, log ID %d", cl, r.LogID)
+		}
 		select {
 		case n := <-ann:
 			t.Fatalf("told %+v about voicemail", n)
@@ -624,10 +642,17 @@ func TestScreenedHandOver(t *testing.T) {
 		if pc.whoNow() != "you" {
 			t.Fatalf("handed to %s", pc.whoNow())
 		}
-		select {
-		case n := <-ann:
-			t.Fatalf("told %+v while listening", n)
-		case <-time.After(300 * time.Millisecond):
+		// A push from the subtest before may still arrive: only this call's count.
+		for quiet := time.After(300 * time.Millisecond); ; {
+			select {
+			case n := <-ann:
+				if n.Tag == "placed-"+pc.id {
+					t.Fatalf("told %+v while listening", n)
+				}
+				continue
+			case <-quiet:
+			}
+			break
 		}
 		h.call("end_call", map[string]any{"id": r.ID})
 	})
@@ -674,14 +699,14 @@ func TestListenAndTakeOver(t *testing.T) {
 	}
 	h.await(r.ID, func(r callReport) bool { return r.Status == "connected" })
 	pc := h.placed()
-	if s := h.line(); s.Who != "gemini" || s.Sub != "u1" {
+	if s := h.line(); s.Who != "ai" || s.Voice != voiceName || s.Sub != "u1" {
 		t.Fatalf("line %+v", s)
 	}
 	page := h.join(pc)
-	if pc.whoNow() != "gemini" || page.last() != nil {
+	if pc.whoNow() != "ai" || page.last() != nil {
 		t.Fatalf("joining gave the call to %s, page told %v", pc.whoNow(), page.last())
 	}
-	if cur := pc.live.current(); cur["who"] != "gemini" || cur["recording"] != true {
+	if cur := pc.live.current(); cur["who"] != "ai" || cur["voice"] != voiceName || cur["recording"] != true {
 		t.Fatalf("current %v", cur)
 	}
 	go speak(pc, 0x2A, 400*time.Millisecond)

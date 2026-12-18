@@ -195,7 +195,7 @@ func (l *liveCall) current() map[string]any {
 	}
 	v["recording"] = l.recording
 	if l.placed != nil {
-		v["who"] = l.placed.whoNow()
+		v["who"], v["voice"] = l.placed.whoNow(), l.placed.voice()
 	}
 	if !l.connected.IsZero() {
 		v["elapsed"] = time.Since(l.connected).Seconds()

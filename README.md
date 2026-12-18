@@ -77,7 +77,7 @@ Then add a Personal Automation in Shortcuts, at a time of day, daily, set to run
 
 ## AI calls
 
-With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls. It has seven tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and a mode), `get_call` (status, transcript and outcome, waiting if asked until the call is answered or ends), `end_call`, `get_call_log`, `get_transcript` (a logged AI call's task, outcome and transcript) and `download`. `download` gives a link to a message or recording as a WAV file, which works for 10 minutes without signing in, until the server restarts.
+With `GEMINI_API_KEY` and `MCP_CLIENT_ID` set, landline is an MCP server at `PUBLIC_URL/mcp`, through which an assistant places calls. It has seven tools: `find_contacts` (by name, company or relationship), `place_call` (a number or a contact's name, and a mode), `get_call` (status, transcript and outcome, waiting if asked until the call is answered or ends), `end_call`, `get_call_log` (searched by name or number, and filtered by mode, voice AI and more), `get_transcript` (a logged AI call's task, outcome and transcript) and `download`. `download` gives a link to a message or recording as a WAV file, which works for 10 minutes without signing in, until the server restarts.
 
 `place_call` has three modes:
 

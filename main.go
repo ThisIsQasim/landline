@@ -57,6 +57,8 @@ type Call struct {
 	user         string         // who placed the call, or answered it from the web
 	sub          string         // their account, which alone can move the call between devices
 	onLog        func(id int64) // called with its log entry's ID once it's logged, 0 if it isn't
+	agent        string         // placed by an assistant over MCP, in this mode
+	voice        string         // the voice AI on it, by name
 
 	// Dialog, for requests we send within the call (BYE, PRACK, ACK).
 	local  string   // our From header value, with our tag
@@ -462,6 +464,7 @@ func (p *Phone) onInvite(m *Msg, addr *net.UDPAddr, c *Call) {
 		c.pt = choosePT(c.offer)
 	}
 	p.call = c
+	p.trackCalls() // so a call that ends before the next tick is still logged
 
 	require := strings.ToLower(m.Get("require"))
 	var extra []string

@@ -121,31 +121,36 @@ func numberKey(s string) string {
 	return d
 }
 
-// contactName is the name user has for a number, "" if none. A local number
-// called without its area code matches a contact saved with one.
+// contactName is the name user has for a number, "" if none.
 func contactName(d *sql.DB, user, number string) string {
+	name, _ := contactCard(d, user, number)
+	return name
+}
+
+// contactCard is the name and company user has for a number, "" if none. A
+// local number called without its area code matches a contact saved with one.
+func contactCard(d *sql.DB, user, number string) (name, org string) {
 	key := numberKey(number)
 	if key == "" || user == "" {
-		return ""
+		return "", ""
 	}
-	var name string
-	err := d.QueryRow(`SELECT name FROM contacts WHERE user = ? AND key = ?`, user, key).Scan(&name)
+	err := d.QueryRow(`SELECT name, org FROM contacts WHERE user = ? AND key = ?`, user, key).Scan(&name, &org)
 	if err == nil {
-		return name
+		return name, org
 	}
 	if err != sql.ErrNoRows {
 		log.Printf("contacts: %v", err)
-		return ""
+		return "", ""
 	}
 	if n := len(key); n < 6 || n > 8 || key[0] == '+' {
-		return ""
+		return "", ""
 	}
-	err = d.QueryRow(`SELECT name FROM contacts WHERE user = ? AND key LIKE '%' || ?
-		AND length(key) BETWEEN ? AND ? LIMIT 1`, user, key, len(key)+2, len(key)+3).Scan(&name)
+	err = d.QueryRow(`SELECT name, org FROM contacts WHERE user = ? AND key LIKE '%' || ?
+		AND length(key) BETWEEN ? AND ? LIMIT 1`, user, key, len(key)+2, len(key)+3).Scan(&name, &org)
 	if err != nil && err != sql.ErrNoRows {
 		log.Printf("contacts: %v", err)
 	}
-	return name
+	return name, org
 }
 
 // ---- vCards ---------------------------------------------------------------

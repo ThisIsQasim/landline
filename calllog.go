@@ -30,8 +30,10 @@ type callRecord struct {
 	MessageSeconds float64     `json:"messageSeconds,omitempty"` // how long the message plays
 	Unheard        bool        `json:"unheard,omitempty"`        // the person hasn't played the message
 	New            bool        `json:"new,omitempty"`            // missed since the person last saw Recents
-	Gemini         bool        `json:"gemini,omitempty"`         // Gemini was on the call: its transcript is kept
-	Outcome        string      `json:"outcome,omitempty"`        // what Gemini said came of it
+	Agent          string      `json:"agent,omitempty"`          // placed by an assistant over MCP, in this mode
+	Voice          string      `json:"voice,omitempty"`          // the voice AI on the call, by name
+	Transcript     bool        `json:"transcript,omitempty"`     // the voice AI's transcript is kept
+	Outcome        string      `json:"outcome,omitempty"`        // what the voice AI said came of it
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -61,7 +63,7 @@ func recordFor(c *Call, end time.Time) callRecord {
 		r.Seconds = end.Sub(c.connectedAt).Round(time.Second).Seconds()
 	}
 	if c.outgoing {
-		r.Direction, r.Number, r.User = "out", c.number, c.user
+		r.Direction, r.Number, r.User, r.Agent, r.Voice = "out", c.number, c.user, c.agent, c.voice
 		switch {
 		case !c.connectedAt.IsZero():
 			r.Result, r.Detail = "answered", ""
@@ -109,8 +111,8 @@ func logCall(c *Call, end time.Time) (r callRecord, ok bool) {
 }
 
 func insertCall(d *sql.DB, r callRecord) int64 {
-	res, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Time, r.Direction, r.Number, r.Result, r.Detail, r.Seconds, r.User, r.Message)
+	res, err := d.Exec(`INSERT INTO calls (time, direction, number, result, detail, seconds, user, message, agent, voice)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.Time, r.Direction, r.Number, r.Result, r.Detail, r.Seconds, r.User, r.Message, r.Agent, r.Voice)
 	if err != nil {
 		log.Printf("call log: %v", err)
 		return 0
@@ -139,7 +141,7 @@ func readCallLog(limit int, before, after int64) []callRecord {
 		log.Printf("call log: %v", err)
 		return nil
 	}
-	rows, err := d.Query(`SELECT id, time, direction, number, result, detail, seconds, user, message
+	rows, err := d.Query(`SELECT id, time, direction, number, result, detail, seconds, user, message, agent, voice
 		FROM calls WHERE id < ? AND id > ? ORDER BY id DESC LIMIT ?`, before, after, limit)
 	if err != nil {
 		log.Printf("call log: %v", err)
@@ -148,7 +150,7 @@ func readCallLog(limit int, before, after int64) []callRecord {
 	var out []callRecord
 	for rows.Next() {
 		var r callRecord
-		if err := rows.Scan(&r.ID, &r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message); err != nil {
+		if err := rows.Scan(&r.ID, &r.Time, &r.Direction, &r.Number, &r.Result, &r.Detail, &r.Seconds, &r.User, &r.Message, &r.Agent, &r.Voice); err != nil {
 			log.Printf("call log: %v", err)
 			break
 		}
@@ -204,6 +206,10 @@ func callDB() (*sql.DB, error) {
 		user      TEXT NOT NULL DEFAULT '',
 		message   TEXT NOT NULL DEFAULT ''
 	)`)
+	// Logs from before calls placed over MCP were marked.
+	if err == nil {
+		_, err = addColumn(d, "calls", "agent")
+	}
 	if err == nil {
 		err = initRecordings(d)
 	}
@@ -215,6 +221,9 @@ func callDB() (*sql.DB, error) {
 	}
 	if err == nil {
 		err = initTranscripts(d)
+	}
+	if err == nil {
+		err = addVoices(d)
 	}
 	if err == nil {
 		err = initContacts(d)
@@ -288,4 +297,63 @@ func unnamedMessage(c *callRecord, files, named map[string]bool) string {
 		}
 	}
 	return ""
+}
+
+// addColumn adds a text column to table, empty for the rows already in it,
+// if it doesn't have one; added says whether it did.
+func addColumn(d sqlRunner, table, column string) (added bool, err error) {
+	var n int
+	if err = d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil || n > 0 {
+		return false, err
+	}
+	_, err = d.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`)
+	return err == nil, err
+}
+
+// voicesInLog are the names of the voice AIs that have been on calls in the
+// log, in order.
+func voicesInLog(d *sql.DB) []string {
+	names := []string{}
+	rows, err := d.Query(`SELECT DISTINCT voice FROM calls WHERE voice != '' ORDER BY voice`)
+	if err != nil {
+		log.Printf("call log: %v", err)
+		return names
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// sqlRunner is a database or a transaction.
+type sqlRunner interface {
+	QueryRow(query string, args ...any) *sql.Row
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// addVoices gives a log from before calls kept the voice AI's name the
+// column, and fills it in where it can tell, all at once: if it fails partway,
+// it's tried again on the next open. Gemini was the only voice AI then. Calls
+// placed in ai mode before the mode was kept are known by their transcripts;
+// screened calls from then can't be told apart.
+func addVoices(d *sql.DB) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if added, err := addColumn(tx, "calls", "voice"); err != nil || !added {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE calls SET agent = 'ai' WHERE agent = '' AND id IN (SELECT call FROM transcripts)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE calls SET voice = 'Gemini' WHERE agent IN ('ai', 'screened_hand_over')`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

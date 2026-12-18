@@ -52,6 +52,7 @@ func (p *Phone) dial(number string, flow Flow, notify func(state, detail string)
 	c.rtp = conn
 	c.localSDP = buildOffer(c.sessID, udpPort(conn))
 	p.call = c
+	p.trackCalls() // so a call that ends before the next tick is still logged
 	p.sendInvite(c, "")
 	c.state = "calling"
 	c.report("calling", number)

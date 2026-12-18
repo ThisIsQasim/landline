@@ -15,7 +15,8 @@ export const call = $state({
   phase: "",             // calling, ringing, connected
   muted: false,
   recording: false,      // the call is being recorded
-  who: "",               // a call placed by an assistant: gemini or screening while Gemini has it, when the page only listens
+  who: "",               // a call placed by an assistant: ai or screening while the voice AI has it, when the page only listens
+  voice: "",             // what the voice AI on the call goes by
   keys: "",              // digits sent during the call
   via: "",               // the call's audio path: webrtc or websocket
   lastVia: "",           // the last call's
@@ -92,7 +93,7 @@ async function begin(number, command, opening) {
   call.muted = false;
   call.keys = "";
   call.recording = false;
-  call.who = "";
+  call.who = call.voice = "";
   call.note = "";
   earlyMedia = false;
   ended = false;
@@ -277,6 +278,7 @@ function resumed(c) {
   lostAt = 0;
   call.recording = !!c.recording;
   call.who = c.who || "";
+  call.voice = c.voice || "";
   applyMic();
   call.dialed = c.number || call.dialed;
   if (c.via) call.via = call.lastVia = c.via;
@@ -340,7 +342,7 @@ export async function rejoinCall(take = false) {
     call.muted = false;
     call.keys = "";
     call.recording = false;
-    call.who = "";
+    call.who = call.voice = "";
     call.note = "";
     earlyMedia = true; // whatever it was ringing with plays on
     ended = false;
@@ -555,7 +557,7 @@ function cleanup() {
   call.connected = false;
   call.phase = "";
   call.muted = false;
-  call.who = "";
+  call.who = call.voice = "";
 }
 
 // Keep the screen on during a call where the browser allows it.
@@ -585,17 +587,17 @@ export function toggleMute() {
   applyMic();
 }
 
-// listening says the page only listens in: Gemini has the call. The server
+// listening says the page only listens in: the voice AI has the call. The server
 // doesn't pass the microphone on then, and the page doesn't send it either.
 export function listening() {
-  return call.who === "gemini" || call.who === "screening";
+  return call.who === "ai" || call.who === "screening";
 }
 
 function applyMic() {
   stream?.getAudioTracks().forEach((t) => (t.enabled = !call.muted && !listening()));
 }
 
-// takeOver takes the call over from Gemini: the server says when it has.
+// takeOver takes the call over from the voice AI: the server says when it has.
 export function takeOver() {
   if (listening() && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "takeover" }));
 }
