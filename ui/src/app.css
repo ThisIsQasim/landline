@@ -39,6 +39,10 @@
 
 * { box-sizing: border-box; }
 
+/* An app, not a page: no pinch or double-tap zoom. The viewport tag says so
+   too, and main.js stops Safari's pinch, which ignores both. */
+html { touch-action: pan-x pan-y; }
+
 /* The dialer and the call screens fit the screen, so they stay put when
    dragged; the lists keep their bounce. */
 html:has(main.fill), html:has(main.fill) body { overscroll-behavior: none; }
