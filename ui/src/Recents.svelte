@@ -526,7 +526,7 @@
               {@const t = transcripts[c.id]}
               {@const showing = shownTranscript === c.id}
               <div class="ai">
-                {#if c.outcome}<p class="outcome"><b>Outcome:</b> {c.outcome}</p>{/if}
+                {#if c.outcome}<p class="outcome"><b>Outcome:</b> <bdi>{c.outcome}</bdi></p>{/if}
                 <button class="toggle" aria-expanded={showing} onclick={(e) => (e.stopPropagation(), toggleTranscript(c))}>
                   {showing ? "Hide transcript" : "Show transcript"}
                 </button>
@@ -536,11 +536,11 @@
                   {:else if t === "failed"}
                     <p class="task">Couldn't load the transcript.</p>
                   {:else if t}
-                    {#if t.task}<p class="task">Task: {t.task}</p>{/if}
+                    {#if t.task}<p class="task">Task: <bdi>{t.task}</bdi></p>{/if}
                     {#if t.lines.length}
                       <ul class="lines">
                         {#each t.lines as l, i (i)}
-                          <li><span class="who">{speaker(c, l)}</span>{l.text}</li>
+                          <li dir="auto"><span class="who" dir="auto">{speaker(c, l)}</span><p>{l.text}</p></li>
                         {/each}
                       </ul>
                     {:else}

@@ -734,6 +734,11 @@ body:has(.desk) .bar { display: none; }
 .recent .ai .task { margin: 6px 0 8px; color: var(--muted); }
 .recent .ai .lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .recent .ai .lines li { line-height: 1.35; overflow-wrap: anywhere; }
+/* Each line reads in its own direction, taken from what was said (the label,
+   with a dir of its own, doesn't count): an Urdu line from the right. */
+.recent .ai .lines li { text-align: start; }
+.recent .ai .lines p { margin: 0; }
+.recent .ai .lines .who { text-align: match-parent; }
 .recent .ai .who { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
 
 /* Seek bars: a thin track filled up to a small dot. --p is how far along. */
