@@ -39,6 +39,7 @@ type liveCall struct {
 	state     string    // the latest state reported
 	detail    string
 	connected time.Time
+	pickedUp  bool // its user was told the other side picked up
 }
 
 // pageLink is a page's WebSocket, as a call sees it.
@@ -83,11 +84,27 @@ func (ws *webServer) newPlaced(p *placedCall) *liveCall {
 func (l *liveCall) notify(state, detail string) {
 	l.mu.Lock()
 	l.state, l.detail = state, detail
+	push := ""
 	if state == "connected" && l.connected.IsZero() {
 		l.connected = time.Now()
+		// A call dialled from the app: its user may have gone elsewhere
+		// while it rang. A call placed over MCP says so itself.
+		if !l.in && l.placed == nil {
+			l.pickedUp, push = true, "dialanswered"
+		}
+	}
+	if state == "ended" && l.pickedUp {
+		l.pickedUp, push = false, "dialended" // takes the picked-up notification back
 	}
 	p := l.page
 	l.mu.Unlock()
+	if push != "" {
+		ttl, urgency := 3600, "normal"
+		if push == "dialanswered" {
+			ttl, urgency = 60, "high"
+		}
+		queuePush(pushNote{Kind: push, Tag: "dial", Number: l.number, To: l.sub}, ttl, urgency)
+	}
 	if p != nil {
 		p.send(map[string]string{"type": "state", "state": state, "detail": detail})
 	}

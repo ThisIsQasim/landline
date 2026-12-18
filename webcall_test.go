@@ -242,3 +242,40 @@ func TestRecordBeforeAnswer(t *testing.T) {
 		t.Fatalf("incoming call set to record: %q, page told %v", in.recordFrom, page.last())
 	}
 }
+
+// A call dialled from the app tells its user's devices when it's picked
+// up, in case they went elsewhere while it rang, and takes that back when it
+// ends. Incoming calls and calls placed over MCP have their own words.
+func TestDialledCallPickedUp(t *testing.T) {
+	setupDirs(t)
+	ann, bob := pushSink(t)
+	ws := &webServer{}
+	u1 := &session{Sub: "u1", Name: "Ann"}
+
+	l := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", false)
+	l.notify("ringing", "")
+	l.notify("connected", "")
+	l.notify("connected", "") // said again: no second notification
+	if n := nextPush(t, ann); n.Kind != "dialanswered" || n.Tag != "dial" || n.Number != "03000000123" {
+		t.Fatalf("picked up: %+v", n)
+	}
+	l.notify("ended", "")
+	l.notify("ended", "")
+	if n := nextPush(t, ann); n.Kind != "dialended" || n.Tag != "dial" {
+		t.Fatalf("ended: %+v", n)
+	}
+
+	in := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", true)
+	in.notify("connected", "")
+	in.notify("ended", "")
+	unanswered := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", false)
+	unanswered.notify("ended", "not answered")
+	select {
+	case n := <-ann:
+		t.Fatalf("also told %+v", n)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if n := bob.Load(); n != 0 {
+		t.Fatalf("Bob's device got %d notifications of Ann's call", n)
+	}
+}

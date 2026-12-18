@@ -244,7 +244,10 @@
       const res = made ? await fetch(trackURL(c, r) + "/transcript", { cache: "no-store" }) : await post(trackURL(c, r) + "/transcript");
       if (res.status === 401) return onSignedOut();
       if (!res.ok) {
-        trackTexts[r.name] = res.status === 413 ? "It's too long to transcribe." : made ? "Couldn't load the transcript." : "Couldn't transcribe it. Try again later.";
+        trackTexts[r.name] =
+          res.status === 413 ? "It's too long to transcribe."
+          : res.status === 503 && !made ? (transcriber || "The transcriber") + " is busy right now. Try again in a few minutes."
+          : made ? "Couldn't load the transcript." : "Couldn't transcribe it. Try again later.";
         return;
       }
       trackTexts[r.name] = (await res.json()).lines;

@@ -197,7 +197,7 @@ func dropPushSub(d *sql.DB, endpoint string) {
 
 // pushNote is a notification's content; the service worker words it.
 type pushNote struct {
-	Kind    string  `json:"kind"`           // ring, message, missed, answered; for a call placed over MCP: pickedup, joined, notjoined, hungup
+	Kind    string  `json:"kind"`           // ring, message, missed, answered; for a call dialled from the app: dialanswered, dialended; for a call placed over MCP: pickedup, joined, notjoined, hungup
 	Tag     string  `json:"tag"`            // one notification per call: later ones replace it
 	Number  string  `json:"number"`         // the caller
 	Name    string  `json:"name,omitempty"` // the caller, from the device's person's contacts

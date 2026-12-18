@@ -247,3 +247,53 @@ func TestMeModels(t *testing.T) {
 		}
 	}
 }
+
+// A busy Gemini is asked again, a few times; still busy, the person is told
+// so with a 503, and asking later works.
+func TestTranscribeBusy(t *testing.T) {
+	h := newHarness(t, "ws://127.0.0.1:1")
+	oldWait := transcribeWait
+	transcribeWait = time.Millisecond
+	t.Cleanup(func() { transcribeWait = oldWait })
+	var calls, busyFor atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= busyFor.Load() {
+			status := http.StatusServiceUnavailable
+			if calls.Load()%2 == 0 {
+				status = http.StatusTooManyRequests
+			}
+			http.Error(w, `{"error":{"message":"This model is currently experiencing high demand."}}`, status)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"candidates": []any{map[string]any{
+			"content": map[string]any{"parts": []any{map[string]string{"text": `[{"speaker":"them","text":"Call me back."}]`}}}}}})
+	}))
+	t.Cleanup(srv.Close)
+	oldAPI := geminiAPI
+	geminiAPI = srv.URL
+	t.Cleanup(func() { geminiAPI = oldAPI })
+
+	if err := os.MkdirAll(messagesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "20261218-150000-03001112222.wav"
+	if err := os.WriteFile(filepath.Join(messagesDir, name), alawWAV(bytes.Repeat([]byte{0xD5}, 8000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	web := signInAs(t, h.f, h.ui, "u1")
+	u := h.ui.URL + "/api/messages/" + name + "/transcript"
+
+	busyFor.Store(int32(transcribeTries))
+	if _, code := post(t, web, h.ui.URL, u); code != http.StatusServiceUnavailable || calls.Load() != int32(transcribeTries) {
+		t.Fatalf("busy every try: %d after %d calls", code, calls.Load())
+	}
+	if code := getJSON(t, web, u, nil); code != http.StatusNotFound {
+		t.Fatalf("nothing saved while busy: %d", code)
+	}
+
+	calls.Store(0)
+	busyFor.Store(int32(transcribeTries - 1))
+	if body, code := post(t, web, h.ui.URL, u); code != 200 || !strings.Contains(body, "Call me back.") || calls.Load() != int32(transcribeTries) {
+		t.Fatalf("busy, then not: %d %s after %d calls", code, body, calls.Load())
+	}
+}

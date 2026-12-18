@@ -864,6 +864,8 @@ func (ws *webServer) trackTranscript(w http.ResponseWriter, r *http.Request, s *
 		http.NotFound(w, r)
 	case errors.Is(err, errTooLong):
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+	case errors.Is(err, errBusy):
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	case err != nil:
 		log.Printf("web: transcribing %s %s for %s: %v", kind, name, s.Name, err)
 		http.Error(w, err.Error(), http.StatusBadGateway)

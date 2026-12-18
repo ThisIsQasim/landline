@@ -258,23 +258,9 @@ func transcribe(ctx context.Context, wav []byte, prompt string) ([]line, error) 
 			},
 		},
 	})
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", geminiAPI+"/models/"+transcribeModel+":generateContent", bytes.NewReader(body))
+	raw, err := generate(ctx, body)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Goog-Api-Key", geminiKey)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("can't reach Gemini: %w", err)
-	}
-	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode != http.StatusOK {
-		log.Printf("transcribe: Gemini said %d: %.300s", res.StatusCode, raw)
-		return nil, fmt.Errorf("Gemini couldn't transcribe it (%d)", res.StatusCode)
 	}
 	var out struct {
 		Candidates []struct {
@@ -310,4 +296,65 @@ func transcribe(ctx context.Context, wav []byte, prompt string) ([]line, error) 
 		kept = append(kept, l)
 	}
 	return kept, nil
+}
+
+// transcribeTries is how often a transcription is asked for while Gemini
+// says it's busy, and transcribeWait how long it waits before the second try;
+// each try after waits twice as long as the one before.
+var (
+	transcribeTries = 3
+	transcribeWait  = 30 * time.Second
+)
+
+// transcribeTimeout is how long one try may take: a few minutes of audio
+// can take two or more when Gemini is under load.
+const transcribeTimeout = 5 * time.Minute
+
+// errBusy is Gemini turning a transcription away for now: too busy, or over
+// the key's rate limits.
+var errBusy = errors.New("Gemini is busy")
+
+// generate posts a generateContent request, trying again while Gemini is
+// busy, and gives back the answer.
+func generate(ctx context.Context, body []byte) ([]byte, error) {
+	for try := 1; ; try++ {
+		raw, status, err := postGemini(ctx, body)
+		if err != nil {
+			return nil, fmt.Errorf("can't reach Gemini: %w", err)
+		}
+		if status == http.StatusOK {
+			return raw, nil
+		}
+		log.Printf("transcribe: Gemini said %d (try %d): %.300s", status, try, raw)
+		busy := status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
+		if !busy {
+			return nil, fmt.Errorf("Gemini couldn't transcribe it (%d)", status)
+		}
+		if try == transcribeTries {
+			return nil, errBusy
+		}
+		select {
+		case <-time.After(transcribeWait << (try - 1)):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func postGemini(ctx context.Context, body []byte) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, transcribeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", geminiAPI+"/models/"+transcribeModel+":generateContent", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Goog-Api-Key", geminiKey)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	return raw, res.StatusCode, err
 }

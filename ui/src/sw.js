@@ -24,6 +24,11 @@ function words(n) {
       return { title: who, body: n.seconds ? `New message, ${duration(n.seconds)}` : "New message", tab: "recents" };
     case "answered":
       return { title: who, body: n.user ? `Answered by ${n.user}` : "Answered", tab: "recents" };
+    // A call dialled from the app.
+    case "dialanswered":
+      return { title: who, body: "Picked up", tab: "dialer" };
+    case "dialended":
+      return { title: who, body: "Call ended", tab: "recents" };
     // A call an assistant placed for the user to talk on.
     case "pickedup":
       return { title: who, body: "Picked up. Tap to join", tab: "dialer" };
@@ -38,10 +43,10 @@ function words(n) {
   }
 }
 
-// settled says the call needs nothing more from anyone: answered, joined, or
-// hung up before anyone joined. Its notification is shown silently and taken
+// settled says the call needs nothing more from anyone: answered, joined,
+// hung up before anyone joined, or a dialled call that ended. Its notification is shown silently and taken
 // back at once.
-const settled = (n) => n.kind === "answered" || n.kind === "joined" || n.kind === "hungup";
+const settled = (n) => n.kind === "answered" || n.kind === "joined" || n.kind === "hungup" || n.kind === "dialended";
 
 // Every push shows a notification: browsers expect one each time, and Safari
 // stops delivering to a page that skips them. A call keeps one notification,
@@ -56,6 +61,8 @@ self.addEventListener("push", (e) => {
     (async () => {
       const pages = await self.clients.matchAll({ type: "window" });
       const looking = pages.some((c) => c.visibilityState === "visible");
+      // A dialled call picked up while the app is on screen: the page shows it.
+      const quiet = settled(n) || (n.kind === "dialanswered" && looking);
       if (typeof n.unread === "number") {
         await (n.unread ? self.navigator.setAppBadge?.(n.unread) : self.navigator.clearAppBadge?.())?.catch(() => {});
       }
@@ -66,12 +73,12 @@ self.addEventListener("push", (e) => {
         icon: "/icon-192.png",
         // An open page rings and shows the call by itself, and an answered
         // or joined call needs no sound.
-        silent: settled(n) || ((n.kind === "ring" || n.kind === "pickedup") && looking),
-        renotify: !settled(n),
+        silent: quiet || ((n.kind === "ring" || n.kind === "pickedup") && looking),
+        renotify: !quiet,
         requireInteraction: n.kind === "ring" || n.kind === "pickedup",
       });
-      // An answered or joined call has nothing left to act on.
-      if (settled(n)) {
+      // Nothing left to act on, or the page shows it.
+      if (quiet) {
         for (const old of await self.registration.getNotifications({ tag: n.tag })) old.close();
       }
     })()
