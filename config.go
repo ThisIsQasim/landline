@@ -66,6 +66,7 @@ var (
 	// PUBLIC_URL/mcp when GEMINI_API_KEY and MCP_CLIENT_ID are set.
 	geminiKey, mcpIssuer, mcpClientID string
 	geminiModel                       = "gemini-4-live"
+	transcribeModel                   = "gemini-flash-latest"
 	aiMaxCall                         = 5 * time.Minute
 	aiCallsPerDay                     = 20
 )
@@ -112,6 +113,7 @@ func loadConfig() {
 		envDuration("SESSION_TTL", &sessionTTL)
 		envString("GEMINI_API_KEY", &geminiKey)
 		envString("GEMINI_MODEL", &geminiModel)
+		envString("GEMINI_TRANSCRIBE_MODEL", &transcribeModel)
 		envString("MCP_CLIENT_ID", &mcpClientID)
 		mcpIssuer = oidcIssuer
 		envString("MCP_ISSUER", &mcpIssuer)

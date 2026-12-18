@@ -43,6 +43,7 @@ All settings come from the environment.
 | `MCP_CLIENT_ID` | none | OIDC public client that MCP clients sign in as; with `GEMINI_API_KEY`, serves `/mcp` |
 | `MCP_ISSUER` | `OIDC_ISSUER` | Issuer of that client's access tokens |
 | `GEMINI_MODEL` | `gemini-4-live` | Gemini Live model |
+| `GEMINI_TRANSCRIBE_MODEL` | `gemini-flash-latest` | Gemini model that transcribes recordings and voicemail messages when asked |
 | `AI_MAX_CALL` | `5m` | Longest call Gemini talks on; keep under Gemini's 10-minute connection limit |
 | `AI_CALLS_PER_DAY` | `20` | Calls Gemini may place in 24 hours |
 

@@ -106,6 +106,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .prefs .dot.down { background: var(--red); }
 .prefs .dot.offline { background: var(--amber); }
 .prefs .value.failed { color: var(--red); }
+.prefs .value.model { flex: 1 1 0; contain: inline-size; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prefs .row:has(> .model) > span:first-child { flex: none; }
 /* Rows that do something: blue, red for the ones that take something away. */
 .prefs .action { background: none; color: var(--accent); cursor: pointer; }
 .prefs .action.danger { color: var(--red); }
@@ -711,7 +713,8 @@ body:has(.desk) .bar { display: none; }
 .recent .player .delete:disabled { opacity: 0.4; cursor: default; }
 .recent .player .delete svg { width: 18px; height: 18px; fill: currentColor; }
 .recent .player .from-at { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
-.recent .player .share {
+.recent .player .share,
+.recent .player .transcript {
   flex: none;
   width: 32px;
   height: 32px;
@@ -725,6 +728,15 @@ body:has(.desk) .bar { display: none; }
 .recent .player .share svg { width: 20px; height: 20px; fill: currentColor; }
 @media (hover: hover) { .recent .player .share:hover { background: var(--bg); color: var(--text); } }
 .recent .player .share:disabled { opacity: 0.4; cursor: default; }
+.recent .player .transcript svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .recent .player .transcript:hover:not(:disabled) { background: var(--bg); color: var(--text); } }
+.recent .player .transcript:disabled { cursor: default; }
+.recent .player .transcript.on { color: var(--accent); }
+.recent .player .transcript.on .bubble { fill: var(--accent); }
+.recent .player .transcript.on .text { stroke: var(--surface); }
+.recent .player .transcript .spin { stroke-width: 2; animation: spin 0.8s steps(8) infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .recent .player .transcript .spin { animation: none; } }
 
 /* What the voice AI did on a call: its outcome, and the transcript under a tap. */
 .recent .ai { grid-column: 1 / -1; padding: 6px 0 2px; font-size: 0.9rem; }

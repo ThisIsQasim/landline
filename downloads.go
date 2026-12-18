@@ -83,13 +83,14 @@ type callLogArgs struct {
 	Before  int64    `json:"before,omitempty" jsonschema:"only calls older than this ID, for the next page"`
 	VoiceAI string   `json:"voice_ai,omitempty" jsonschema:"only calls this voice AI was on, by the name get_call_log gives"`
 	Search  string   `json:"search,omitempty" jsonschema:"only calls with a contact, company, person or number matching this: words match the start of a name's words, digits part of the number"`
-	Filters []string `json:"filters,omitempty" jsonschema:"only calls that are all of these: missed, voicemail (left a message), unheard (a message not played yet), recorded, transcript (the voice AI kept one), incoming, outgoing, mine (placed or answered by you), agent (placed over MCP in any mode), ai, hand_over, screened_hand_over (placed over MCP in that mode), known (a contact), unknown, corporate (a company's number)"`
+	Filters []string `json:"filters,omitempty" jsonschema:"only calls that are all of these: missed, voicemail (left a message), unheard (a message not played yet), recorded, transcript (the voice AI kept one, or a recording or message was transcribed), incoming, outgoing, mine (placed or answered by you), agent (placed over MCP in any mode), ai, hand_over, screened_hand_over (placed over MCP in that mode), known (a contact), unknown, corporate (a company's number)"`
 }
 
 type logTrack struct {
-	Name    string  `json:"name" jsonschema:"for download"`
-	At      float64 `json:"at,omitempty" jsonschema:"seconds into the call it starts"`
-	Seconds float64 `json:"seconds"`
+	Name        string  `json:"name" jsonschema:"for download"`
+	At          float64 `json:"at,omitempty" jsonschema:"seconds into the call it starts"`
+	Seconds     float64 `json:"seconds"`
+	Transcribed bool    `json:"transcribed,omitempty" jsonschema:"get_transcript has what was said in it"`
 }
 
 type logEntry struct {
@@ -119,13 +120,20 @@ type transcriptArgs struct {
 }
 
 type transcriptReport struct {
-	ID         int64    `json:"id"`
-	Number     string   `json:"number"`
-	Name       string   `json:"name,omitempty"`
-	VoiceAI    string   `json:"voice_ai" jsonschema:"the voice AI that was on the call, by name"`
-	Task       string   `json:"task,omitempty" jsonschema:"what the voice AI was asked to do"`
-	Outcome    string   `json:"outcome,omitempty"`
-	Transcript []string `json:"transcript" jsonschema:"what was said, each turn as speaker: text, where you is the voice AI and them the other side"`
+	ID         int64                 `json:"id"`
+	Number     string                `json:"number"`
+	Name       string                `json:"name,omitempty"`
+	VoiceAI    string                `json:"voice_ai,omitempty" jsonschema:"the voice AI that was on the call, by name"`
+	Task       string                `json:"task,omitempty" jsonschema:"what the voice AI was asked to do"`
+	Outcome    string                `json:"outcome,omitempty"`
+	Transcript []string              `json:"transcript,omitempty" jsonschema:"what was said while the voice AI was on the call, each turn as speaker: text, where you is the voice AI and them the other side"`
+	Message    []string              `json:"message,omitempty" jsonschema:"the voicemail message, transcribed: each turn as them: text"`
+	Recordings []recordingTranscript `json:"recordings,omitempty" jsonschema:"the recordings that were transcribed"`
+}
+
+type recordingTranscript struct {
+	Name       string   `json:"name"`
+	Transcript []string `json:"transcript" jsonschema:"each turn as speaker: text, where us is the person on our line and them the other side"`
 }
 
 type downloadArgs struct {
@@ -183,7 +191,7 @@ func (m *mcpServer) getCallLog(_ context.Context, who *auth.TokenInfo, args call
 		"voicemail":  func(c callRecord, _, _ string) bool { return c.Result == "message" },
 		"unheard":    func(c callRecord, _, _ string) bool { return c.Unheard },
 		"recorded":   func(c callRecord, _, _ string) bool { return len(c.Recordings) > 0 },
-		"transcript": func(c callRecord, _, _ string) bool { return c.Transcript },
+		"transcript": func(c callRecord, _, _ string) bool { return c.anyTranscript() },
 		"incoming":   func(c callRecord, _, _ string) bool { return c.Direction == "in" },
 		"outgoing":   func(c callRecord, _, _ string) bool { return c.Direction == "out" },
 		"mine":       func(c callRecord, _, _ string) bool { return me != "" && c.User == me },
@@ -211,12 +219,12 @@ func (m *mcpServer) getCallLog(_ context.Context, who *auth.TokenInfo, args call
 				continue
 			}
 			e := logEntry{ID: c.ID, Time: c.Time, Direction: c.Direction, Number: c.Number, Name: name,
-				Result: c.Result, Detail: c.Detail, Seconds: c.Seconds, User: c.User, Agent: c.Agent, VoiceAI: c.Voice, Transcript: c.Transcript, Outcome: c.Outcome}
+				Result: c.Result, Detail: c.Detail, Seconds: c.Seconds, User: c.User, Agent: c.Agent, VoiceAI: c.Voice, Transcript: c.anyTranscript(), Outcome: c.Outcome}
 			if c.Message != "" {
-				e.Message = &logTrack{Name: c.Message, Seconds: c.MessageSeconds}
+				e.Message = &logTrack{Name: c.Message, Seconds: c.MessageSeconds, Transcribed: c.MessageTranscribed}
 			}
 			for _, r := range c.Recordings {
-				e.Recordings = append(e.Recordings, logTrack{Name: r.Name, At: r.At, Seconds: r.Seconds})
+				e.Recordings = append(e.Recordings, logTrack{Name: r.Name, At: r.At, Seconds: r.Seconds, Transcribed: r.Transcribed})
 			}
 			if out.Calls = append(out.Calls, e); len(out.Calls) == limit {
 				break
@@ -280,16 +288,30 @@ func (m *mcpServer) getTranscript(_ context.Context, who *auth.TokenInfo, args t
 	if err != nil {
 		return transcriptReport{}, err
 	}
-	t, ok := readTranscript(c.ID)
-	if !ok {
-		return transcriptReport{}, errors.New("there's no transcript of that call: only calls placed in ai mode have one")
+	if !c.anyTranscript() {
+		return transcriptReport{}, errors.New("there's no transcript of that call: calls placed in ai mode have one, and recordings and voicemail messages do once they're transcribed in the Landline app")
 	}
-	r := transcriptReport{ID: c.ID, Number: c.Number, VoiceAI: c.Voice, Task: t.Task, Outcome: t.Outcome, Transcript: []string{}}
+	r := transcriptReport{ID: c.ID, Number: c.Number, VoiceAI: c.Voice}
 	if d, err := callDB(); err == nil {
 		r.Name = contactName(d, who.UserID, c.Number)
 	}
-	for _, l := range t.Lines {
-		r.Transcript = append(r.Transcript, l.Speaker+": "+l.Text)
+	turns := func(lines []line) []string {
+		out := []string{}
+		for _, l := range lines {
+			out = append(out, l.Speaker+": "+l.Text)
+		}
+		return out
+	}
+	if t, ok := readTranscript(c.ID); ok {
+		r.Task, r.Outcome, r.Transcript = t.Task, t.Outcome, turns(t.Lines)
+	}
+	if lines, ok := trackTranscript("message", c.Message); ok && c.MessageTranscribed {
+		r.Message = turns(lines)
+	}
+	for _, rec := range c.Recordings {
+		if lines, ok := trackTranscript("recording", rec.Name); ok && rec.Transcribed {
+			r.Recordings = append(r.Recordings, recordingTranscript{Name: rec.Name, Transcript: turns(lines)})
+		}
 	}
 	return r, nil
 }

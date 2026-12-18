@@ -10,7 +10,8 @@
   import { who, contactOf, numbersOf, matchesSearch } from "./lib/contacts.svelte.js";
   import { dialable, duration, formatNumber, formatWhen } from "./lib/format.js";
 
-  let { onCallBack, onSignedOut, me = "", aside } = $props();
+  let { onCallBack, onSignedOut, me = "", aside, transcribe = 0, transcriber = "" } = $props();
+  // transcribe: the longest audio that can be transcribed, in seconds; transcriber: what transcribes it, by name
 
   let list = $state(null);
   let failed = $state(false);
@@ -124,9 +125,12 @@
   const nameOf = (c, r) =>
     r.kind === "message" ? "the message" : c.recordings.length > 1 ? "the recording from " + duration(r.at) : "the recording";
 
+  // trackWhat names a track in a question: the recording of the call with Sara.
+  const trackWhat = (c, r) =>
+    (r.kind === "message" ? "the message from " : (c.recordings.length > 1 ? "this recording" : "the recording") + " of the call with ") + who(c.number);
+
   async function remove(c, r) {
-    const what = r.kind === "message" ? "the message from " : (c.recordings.length > 1 ? "this recording" : "the recording") + " of the call with ";
-    if (!confirm("Delete " + what + who(c.number) + "?")) return;
+    if (!confirm("Delete " + trackWhat(c, r) + "?")) return;
     deleting = r.name;
     try {
       const url = r.kind === "message" ? "/api/messages/" + encodeURIComponent(r.name) : "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name);
@@ -221,6 +225,39 @@
   // Who said a line: the voice AI, or the person called.
   const speaker = (c, l) => (l.speaker === "you" ? c.voice || "Voice AI" : contactOf(c.number)?.name || "Them");
 
+  // Transcripts of recordings and messages, made when asked for: by track
+  // name, its lines, "working", or what went wrong.
+  let trackTexts = $state({});
+  let shownTrack = $state(null); // the track whose transcript is open, by name
+  const trackURL = (c, r) => (r.kind === "message" ? "/api/messages/" + encodeURIComponent(r.name) : "/api/calls/" + c.id + "/recordings/" + encodeURIComponent(r.name));
+  const transcribed = (c, r) => (r.kind === "message" ? !!c.messageTranscribed : !!c.recordings?.find((x) => x.name === r.name)?.transcribed);
+
+  async function transcribeTrack(c, r) {
+    const made = transcribed(c, r);
+    const ask = transcriber ? "Send " + trackWhat(c, r) + " to " + transcriber + " to transcribe?" : "Transcribe " + trackWhat(c, r) + "?";
+    if (!made && !confirm(ask)) return;
+    if (made && shownTrack === r.name) return (shownTrack = null);
+    if (made && Array.isArray(trackTexts[r.name])) return (shownTrack = r.name);
+    if (!made) trackTexts[r.name] = "working";
+    shownTrack = r.name;
+    try {
+      const res = made ? await fetch(trackURL(c, r) + "/transcript", { cache: "no-store" }) : await post(trackURL(c, r) + "/transcript");
+      if (res.status === 401) return onSignedOut();
+      if (!res.ok) {
+        trackTexts[r.name] = res.status === 413 ? "It's too long to transcribe." : made ? "Couldn't load the transcript." : "Couldn't transcribe it. Try again later.";
+        return;
+      }
+      trackTexts[r.name] = (await res.json()).lines;
+      if (r.kind === "message") c.messageTranscribed = true;
+      else c.recordings.find((x) => x.name === r.name).transcribed = true;
+    } catch {
+      trackTexts[r.name] = made ? "Couldn't load the transcript." : "Couldn't transcribe it. Try again later.";
+    }
+  }
+
+  // Who said a line of a recording: the person on our line, or the other.
+  const trackSpeaker = (c, l) => (l.speaker === "us" ? c.user || "You" : contactOf(c.number)?.name || "Them");
+
   const timeOf = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   // A day's heading: Today, Yesterday, a weekday this week, else the date.
@@ -262,13 +299,13 @@
   ]);
   // Missed calls and messages have no one of ours on them, and come in;
   // calls that left a message weren't recorded. An assistant's calls go out,
-  // each placed in one mode: hand_over has no voice AI on it, a call has one
-  // voice AI at most, and only calls it carried out keep a transcript.
+  // each placed in one mode: hand_over has no voice AI on it, and a call has
+  // one voice AI at most. Any call but a missed one can have a transcript.
   const clashes = $derived.by(() => {
-    const assistant = [...voiceIds, "hand_over", "screened_hand_over", "transcript"];
+    const assistant = [...voiceIds, "hand_over", "screened_hand_over"];
     const incoming = ["missed", "voicemail", "unheard", "in"];
     return {
-      missed: ["voicemail", "unheard", "out", "mine", ...assistant],
+      missed: ["voicemail", "unheard", "out", "mine", "transcript", ...assistant],
       voicemail: ["missed", "out", "mine", "recorded", ...assistant],
       unheard: ["missed", "out", "mine", "recorded", ...assistant],
       recorded: ["voicemail", "unheard"],
@@ -276,9 +313,9 @@
       out: ["in", "missed", "voicemail", "unheard"],
       mine: ["missed", "voicemail", "unheard"],
       ...Object.fromEntries(voiceIds.map((v) => [v, [...incoming, "hand_over", ...voiceIds.filter((o) => o !== v)]])),
-      hand_over: [...incoming, ...voiceIds, "screened_hand_over", "transcript"],
-      screened_hand_over: [...incoming, "hand_over", "transcript"],
-      transcript: [...incoming, "hand_over", "screened_hand_over"],
+      hand_over: [...incoming, ...voiceIds, "screened_hand_over"],
+      screened_hand_over: [...incoming, "hand_over"],
+      transcript: ["missed"],
       known: ["unknown"],
       unknown: ["known", "business"],
       business: ["unknown"],
@@ -289,7 +326,7 @@
     voicemail: (c) => c.result === "message",
     unheard: (c) => !!c.unheard,
     recorded: (c) => !!c.recordings?.length,
-    transcript: (c) => !!c.transcript,
+    transcript: (c) => !!c.transcript || !!c.messageTranscribed || !!c.recordings?.some((r) => r.transcribed),
     in: (c) => c.direction === "in",
     out: (c) => c.direction === "out",
     mine: (c) => !!me && c.user === me,
@@ -487,6 +524,28 @@
                   oninput={(e) => seek(c, r, e)}
                 />
                 <span class="at">-{duration(Math.ceil(Math.max(0, r.seconds - (current ? at : 0))))}</span>
+                {#if !c.transcript && ((transcribe && !(r.seconds > transcribe)) || transcribed(c, r))}
+                  {@const showing = shownTrack === r.name}
+                  {@const working = trackTexts[r.name] === "working"}
+                  {@const made = transcribed(c, r)}
+                  <!-- One button through every state, so focus stays on it. -->
+                  <button
+                    class="transcript"
+                    class:on={made && showing}
+                    disabled={working}
+                    aria-label={working ? "Transcribing " + name : made ? (showing ? "Hide" : "Show") + " transcript of " + name : "Transcribe " + name}
+                    aria-expanded={made && !working ? showing : undefined}
+                    onclick={(e) => (e.stopPropagation(), transcribeTrack(c, r))}
+                  >
+                    {#if working}
+                      <svg class="spin" viewBox="0 0 24 24" aria-hidden="true">{#each [0, 1, 2, 3, 4, 5, 6, 7] as i (i)}<path d="M12 4v3.5" transform="rotate({i * 45} 12 12)" opacity={0.25 + i * 0.1}/>{/each}</svg>
+                    {:else if made}
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bubble" d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path class="text" d="M7.5 9h9M7.5 12.5h6"/></svg>
+                    {:else}
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M12 7.5v6M9 10.5h6"/></svg>
+                    {/if}
+                  </button>
+                {/if}
                 <button
                   class="share"
                   aria-label={"Share " + name}
@@ -505,6 +564,24 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7zm4 2v8h1.5v-8zm2.5 0v8H14v-8z"/></svg>
                 </button>
               </div>
+              {#if shownTrack === r.name && trackTexts[r.name] !== "working"}
+                {@const t = trackTexts[r.name]}
+                <div class="ai">
+                  {#if !t}
+                    <p class="task">Loading…</p>
+                  {:else if typeof t === "string"}
+                    <p class="task">{t}</p>
+                  {:else if t.length}
+                    <ul class="lines">
+                      {#each t as l, i (i)}
+                        <li dir="auto"><span class="who" dir="auto">{trackSpeaker(c, l)}</span><p>{l.text}</p></li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="task">Nothing was said.</p>
+                  {/if}
+                </div>
+              {/if}
             {/each}
             {#each numbers as n (n.key)}
               <div class="number-line">

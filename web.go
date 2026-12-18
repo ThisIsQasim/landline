@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -114,11 +115,15 @@ func webHandler(p *Phone) http.Handler {
 	mux.HandleFunc("GET /api/messages/{id}", ws.auth(ws.getMessage))
 	mux.HandleFunc("DELETE /api/messages/{id}", ws.auth(ws.sameOrigin(ws.deleteMessage)))
 	mux.HandleFunc("POST /api/messages/{id}/heard", ws.auth(ws.sameOrigin(ws.heardMessage)))
+	mux.HandleFunc("GET /api/messages/{id}/transcript", ws.auth(ws.messageTranscript))
+	mux.HandleFunc("POST /api/messages/{id}/transcript", ws.auth(ws.sameOrigin(ws.messageTranscript)))
 	mux.HandleFunc("GET /api/calls", ws.auth(ws.callLog))
 	mux.HandleFunc("GET /api/calls/voices", ws.auth(ws.callVoices))
 	mux.HandleFunc("POST /api/calls/seen", ws.auth(ws.sameOrigin(ws.seeCalls)))
 	mux.HandleFunc("GET /api/calls/{id}/recordings/{name}", ws.auth(ws.getRecording))
 	mux.HandleFunc("DELETE /api/calls/{id}/recordings/{name}", ws.auth(ws.sameOrigin(ws.deleteRecording)))
+	mux.HandleFunc("GET /api/calls/{id}/recordings/{name}/transcript", ws.auth(ws.recordingTranscript))
+	mux.HandleFunc("POST /api/calls/{id}/recordings/{name}/transcript", ws.auth(ws.sameOrigin(ws.recordingTranscript)))
 	mux.HandleFunc("GET /api/calls/{id}/transcript", ws.auth(ws.getTranscript))
 	mux.HandleFunc("GET /api/unread", ws.auth(ws.unread))
 	mux.HandleFunc("GET /api/push", ws.auth(ws.pushKey))
@@ -279,7 +284,21 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (ws *webServer) me(w http.ResponseWriter, r *http.Request, s *session) {
-	writeJSON(w, map[string]any{"name": s.Name})
+	// transcribe is how many seconds of audio can be transcribed, 0 if none.
+	transcribe := 0
+	if geminiKey != "" {
+		transcribe = maxTranscribeSeconds
+	}
+	me := map[string]any{"name": s.Name, "transcribe": transcribe, "transcriber": transcriberName}
+	// The models in use, by what they do, for Preferences.
+	if geminiKey != "" {
+		models := map[string]string{"by": geminiName, "transcription": transcribeModel}
+		if mcpClientID != "" {
+			models["voice"] = geminiModel
+		}
+		me["models"] = models
+	}
+	writeJSON(w, me)
 }
 
 // ---- messages ------------------------------------------------------------
@@ -334,6 +353,7 @@ func (ws *webServer) deleteMessage(w http.ResponseWriter, r *http.Request, s *se
 		http.Error(w, "could not delete the message", http.StatusInternalServerError)
 		return
 	}
+	forgetTrackTranscript("message", id)
 	log.Printf("web: %s deleted message %s", s.Name, id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -442,6 +462,7 @@ func callList(sub string, limit int, before, after int64) []callRecord {
 			list[i].New = list[i].ID > seen && list[i].Direction == "in" && list[i].Result == "missed"
 		}
 		outcomesOf(d, list)
+		markTranscribed(d, list)
 	}
 	for i := range list {
 		// Recordings deleted since go; the rest say how long they play.
@@ -515,6 +536,7 @@ func (ws *webServer) deleteRecording(w http.ResponseWriter, r *http.Request, s *
 			log.Printf("call log: %v", err)
 		}
 	}
+	forgetTrackTranscript("recording", name)
 	log.Printf("web: %s deleted recording %s of call %d", s.Name, name, id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -796,4 +818,57 @@ func (ws *webServer) callVoices(w http.ResponseWriter, r *http.Request, s *sessi
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
 	writeJSON(w, voicesInLog(d))
+}
+
+// recordingTranscript gives the transcript of a call's recording: the saved
+// one, or with POST, one made now if there's none yet.
+func (ws *webServer) recordingTranscript(w http.ResponseWriter, r *http.Request, s *session) {
+	id, name, ok := callRecording(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	list := readCallLog(1, id+1, 0)
+	if len(list) == 0 || list[0].ID != id {
+		http.NotFound(w, r)
+		return
+	}
+	ws.trackTranscript(w, r, s, list[0], "recording", name)
+}
+
+// messageTranscript is recordingTranscript for a voicemail message.
+func (ws *webServer) messageTranscript(w http.ResponseWriter, r *http.Request, s *session) {
+	id := r.PathValue("id")
+	m := messageName.FindStringSubmatch(id)
+	if m == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ws.trackTranscript(w, r, s, callRecord{Direction: "in", Number: callerNumber(m[2])}, "message", id)
+}
+
+func (ws *webServer) trackTranscript(w http.ResponseWriter, r *http.Request, s *session, c callRecord, kind, name string) {
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Method != http.MethodPost {
+		lines, ok := trackTranscript(kind, name)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"lines": lines})
+		return
+	}
+	lines, err := transcribeTrack(r.Context(), s.Sub, c, kind, name)
+	switch {
+	case errors.Is(err, errGone):
+		http.NotFound(w, r)
+	case errors.Is(err, errTooLong):
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+	case err != nil:
+		log.Printf("web: transcribing %s %s for %s: %v", kind, name, s.Name, err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+	default:
+		log.Printf("web: %s had %s %s transcribed", s.Name, kind, name)
+		writeJSON(w, map[string]any{"lines": lines})
+	}
 }

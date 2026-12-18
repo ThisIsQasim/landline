@@ -17,23 +17,24 @@ import (
 // The call log: one row per finished call, in an SQLite database at callLogPath.
 
 type callRecord struct {
-	ID             int64       `json:"id"`
-	Time           string      `json:"time"`      // when the call started, RFC 3339
-	Direction      string      `json:"direction"` // in, out
-	Number         string      `json:"number"`
-	Result         string      `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
-	Detail         string      `json:"detail,omitempty"`
-	Seconds        float64     `json:"seconds"`                  // connected time
-	User           string      `json:"user,omitempty"`           // who placed or answered the call on the web
-	Message        string      `json:"message,omitempty"`        // the recording an incoming call left
-	Recordings     []recording `json:"recordings,omitempty"`     // the call recorded from the web, a segment each
-	MessageSeconds float64     `json:"messageSeconds,omitempty"` // how long the message plays
-	Unheard        bool        `json:"unheard,omitempty"`        // the person hasn't played the message
-	New            bool        `json:"new,omitempty"`            // missed since the person last saw Recents
-	Agent          string      `json:"agent,omitempty"`          // placed by an assistant over MCP, in this mode
-	Voice          string      `json:"voice,omitempty"`          // the voice AI on the call, by name
-	Transcript     bool        `json:"transcript,omitempty"`     // the voice AI's transcript is kept
-	Outcome        string      `json:"outcome,omitempty"`        // what the voice AI said came of it
+	ID                 int64       `json:"id"`
+	Time               string      `json:"time"`      // when the call started, RFC 3339
+	Direction          string      `json:"direction"` // in, out
+	Number             string      `json:"number"`
+	Result             string      `json:"result"` // in: missed, answered, message, no message; out: answered, cancelled, not answered
+	Detail             string      `json:"detail,omitempty"`
+	Seconds            float64     `json:"seconds"`                      // connected time
+	User               string      `json:"user,omitempty"`               // who placed or answered the call on the web
+	Message            string      `json:"message,omitempty"`            // the recording an incoming call left
+	Recordings         []recording `json:"recordings,omitempty"`         // the call recorded from the web, a segment each
+	MessageSeconds     float64     `json:"messageSeconds,omitempty"`     // how long the message plays
+	MessageTranscribed bool        `json:"messageTranscribed,omitempty"` // the message has a transcript
+	Unheard            bool        `json:"unheard,omitempty"`            // the person hasn't played the message
+	New                bool        `json:"new,omitempty"`                // missed since the person last saw Recents
+	Agent              string      `json:"agent,omitempty"`              // placed by an assistant over MCP, in this mode
+	Voice              string      `json:"voice,omitempty"`              // the voice AI on the call, by name
+	Transcript         bool        `json:"transcript,omitempty"`         // the voice AI's transcript is kept
+	Outcome            string      `json:"outcome,omitempty"`            // what the voice AI said came of it
 }
 
 // callerNumber turns a caller URI into the number part.
@@ -224,6 +225,9 @@ func callDB() (*sql.DB, error) {
 	}
 	if err == nil {
 		err = addVoices(d)
+	}
+	if err == nil {
+		err = initTrackTranscripts(d)
 	}
 	if err == nil {
 		err = initContacts(d)

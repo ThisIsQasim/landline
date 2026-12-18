@@ -23,9 +23,13 @@ import (
 
 const geminiEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
+// geminiName is Gemini as people see it named: the voice AI, what
+// transcribes, and its models' heading in Preferences.
+const geminiName = "Gemini"
+
 // voiceName is what the voice AI goes by on pages and in the call log. Each
 // transcript keeps the name it was made with.
-const voiceName = "Gemini"
+const voiceName = geminiName
 
 var (
 	geminiURL = geminiEndpoint

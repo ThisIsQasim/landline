@@ -36,9 +36,10 @@ type recSegment struct {
 
 // recording is a saved segment of a call's recording.
 type recording struct {
-	Name    string  `json:"name"`
-	At      float64 `json:"at"`                // seconds into the call it starts
-	Seconds float64 `json:"seconds,omitempty"` // how long it plays
+	Name        string  `json:"name"`
+	At          float64 `json:"at"`                    // seconds into the call it starts
+	Seconds     float64 `json:"seconds,omitempty"`     // how long it plays
+	Transcribed bool    `json:"transcribed,omitempty"` // it has a transcript
 }
 
 // hear holds audio from the other party for the next ticks.

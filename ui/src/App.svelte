@@ -378,6 +378,15 @@
         <button class="row action" onclick={() => location.reload()}>Reload</button>
       </div>
     </section>
+    {#if me?.models}
+      <section class="group" aria-labelledby="prefs-models">
+        <h2 id="prefs-models">{me.models.by}</h2>
+        <div class="rows">
+          {#if me.models.voice}<div class="row"><span>Voice AI</span><span class="value model" title={me.models.voice}>{me.models.voice}</span></div>{/if}
+          {#if me.models.transcription}<div class="row"><span>Transcription</span><span class="value model" title={me.models.transcription}>{me.models.transcription}</span></div>{/if}
+        </div>
+      </section>
+    {/if}
     <section class="group" aria-labelledby="prefs-device">
       <h2 id="prefs-device">This device</h2>
       <div class="rows">
@@ -542,7 +551,7 @@
       {#if page === "preferences"}
         {@render preferences()}
       {:else}
-        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} aside={account} />
+        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} aside={account} transcribe={me?.transcribe} transcriber={me?.transcriber} />
       {/if}
     </main>
     <section class="phone fill" aria-label="Phone">
@@ -569,7 +578,7 @@
       {:else if tab === "preferences"}
         {@render preferences()}
       {:else if tab === "recents"}
-        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} />
+        <Recents onCallBack={callBack} onSignedOut={signedOut} me={me?.name} transcribe={me?.transcribe} transcriber={me?.transcriber} />
       {:else if tab === "dialer"}
         <Dialer />
       {/if}
