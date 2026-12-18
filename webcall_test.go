@@ -243,17 +243,41 @@ func TestRecordBeforeAnswer(t *testing.T) {
 	}
 }
 
-// A call dialled from the app tells its user's devices when it's picked
-// up, in case they went elsewhere while it rang, and takes that back when it
-// ends. Incoming calls and calls placed over MCP have their own words.
+// A call dialled from the app tells its user's devices when it's picked up
+// if its page is off screen or gone, as its user went elsewhere while it
+// rang, and takes that back when it ends. With the page on screen, nobody
+// needs telling. Incoming calls and calls placed over MCP have their own words.
 func TestDialledCallPickedUp(t *testing.T) {
 	setupDirs(t)
 	ann, bob := pushSink(t)
 	ws := &webServer{}
 	u1 := &session{Sub: "u1", Name: "Ann"}
+	quiet := func(what string) {
+		t.Helper()
+		select {
+		case n := <-ann:
+			t.Fatalf("%s: told %+v", what, n)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	dial := func() (*liveCall, *fakePage) {
+		page := newFakePage()
+		l := ws.startLive(u1, page.link, newBridge(), "phone", "03000000123", false)
+		l.notify("ringing", "")
+		return l, page
+	}
 
-	l := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", false)
-	l.notify("ringing", "")
+	// The page on screen.
+	l, _ := dial()
+	l.notify("connected", "")
+	l.notify("ended", "")
+	quiet("page on screen")
+
+	// The page off screen, and another page of the browser's, not the one
+	// on the call, saying it's on screen.
+	l, page := dial()
+	l.setHidden(page.link, true)
+	l.setHidden(newFakePage().link, false)
 	l.notify("connected", "")
 	l.notify("connected", "") // said again: no second notification
 	if n := nextPush(t, ann); n.Kind != "dialanswered" || n.Tag != "dial" || n.Number != "03000000123" {
@@ -265,17 +289,25 @@ func TestDialledCallPickedUp(t *testing.T) {
 		t.Fatalf("ended: %+v", n)
 	}
 
+	// The page gone.
+	l, page = dial()
+	l.detach(page.link)
+	l.notify("connected", "")
+	if n := nextPush(t, ann); n.Kind != "dialanswered" {
+		t.Fatalf("page gone: %+v", n)
+	}
+	l.notify("ended", "")
+	nextPush(t, ann)
+
 	in := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", true)
+	in.setHidden(in.page, true)
 	in.notify("connected", "")
 	in.notify("ended", "")
-	unanswered := ws.startLive(u1, newFakePage().link, newBridge(), "phone", "03000000123", false)
+	unanswered, page := dial()
+	unanswered.setHidden(page.link, true)
 	unanswered.notify("ended", "not answered")
-	select {
-	case n := <-ann:
-		t.Fatalf("also told %+v", n)
-	case <-time.After(300 * time.Millisecond):
-	}
+	quiet("incoming or unanswered")
 	if n := bob.Load(); n != 0 {
-		t.Fatalf("Bob's device got %d notifications of Ann's call", n)
+		t.Fatalf("Bob's device got %d notifications of Ann's calls", n)
 	}
 }

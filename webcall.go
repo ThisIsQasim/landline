@@ -40,6 +40,7 @@ type liveCall struct {
 	detail    string
 	connected time.Time
 	pickedUp  bool // its user was told the other side picked up
+	hidden    bool // the page attached isn't on screen
 }
 
 // pageLink is a page's WebSocket, as a call sees it.
@@ -87,9 +88,9 @@ func (l *liveCall) notify(state, detail string) {
 	push := ""
 	if state == "connected" && l.connected.IsZero() {
 		l.connected = time.Now()
-		// A call dialled from the app: its user may have gone elsewhere
-		// while it rang. A call placed over MCP says so itself.
-		if !l.in && l.placed == nil {
+		// A call dialled from the app, its page gone or off screen: its user
+		// went elsewhere while it rang. A call placed over MCP says so itself.
+		if !l.in && l.placed == nil && (l.page == nil || l.hidden) {
 			l.pickedUp, push = true, "dialanswered"
 		}
 	}
@@ -111,6 +112,15 @@ func (l *liveCall) notify(state, detail string) {
 	if state == "ended" {
 		l.end()
 	}
+}
+
+// setHidden notes whether page, if it's the one attached, is on screen.
+func (l *liveCall) setHidden(page *pageLink, hidden bool) {
+	l.mu.Lock()
+	if l.page == page {
+		l.hidden = hidden
+	}
+	l.mu.Unlock()
 }
 
 // sendPage sends to the page attached, if there is one.
@@ -239,7 +249,7 @@ func (ws *webServer) currentCall(w http.ResponseWriter, r *http.Request, s *sess
 }
 
 type callCommand struct {
-	Type   string `json:"type"` // dial, answer, resume, hangup, key, record, takeover
+	Type   string `json:"type"` // dial, answer, resume, hangup, key, record, takeover, visibility
 	Number string `json:"number"`
 	Key    string `json:"key"`
 	Offer  string `json:"offer"`  // with dial, answer or resume: the browser's WebRTC offer
@@ -247,6 +257,7 @@ type callCommand struct {
 	Device string `json:"device"` // the browser's own ID, kept across reloads
 	Take   bool   `json:"take"`   // with resume: move the call here from another of the user's devices
 	On     bool   `json:"on"`     // with record: start or stop recording
+	Hidden bool   `json:"hidden"` // with dial, answer, resume or visibility: the page isn't on screen
 }
 
 // call connects a page to a call over a WebSocket: JSON commands and events
@@ -361,6 +372,7 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			bridge := newBridge()
 			bridge.onlyRTC.Store(cmd.Media == "webrtc")
 			l := ws.newLive(s, page, bridge, cmd.Device, cmd.Number, false)
+			l.hidden = cmd.Hidden
 			audioFrom <- bridge
 			connectRTC(l, cmd.Offer)
 			var dialErr error
@@ -391,6 +403,7 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 				}
 			})
 			l := ws.newLive(s, page, bridge, cmd.Device, number, true)
+			l.hidden = cmd.Hidden
 			audioFrom <- bridge
 			connectRTC(l, cmd.Offer)
 			var err error
@@ -416,6 +429,7 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 				send(map[string]string{"type": "state", "state": "ended", "detail": "the call has ended"})
 				continue
 			}
+			l.setHidden(page, cmd.Hidden)
 			lc = l
 			audioFrom <- l.bridge
 			if cmd.Offer != "" {
@@ -429,6 +443,10 @@ func (ws *webServer) call(w http.ResponseWriter, r *http.Request, s *session) {
 			select {
 			case events <- `{"type":"resumed","call":` + string(cur) + `}`:
 			default:
+			}
+		case "visibility":
+			if lc != nil {
+				lc.setHidden(page, cmd.Hidden)
 			}
 		case "hangup":
 			if lc != nil {

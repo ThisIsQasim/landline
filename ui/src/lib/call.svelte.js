@@ -164,7 +164,7 @@ function openSocket(command, opening) {
   sock.onopen = () => {
     if (opening) setStatus(opening);
     if (command.type !== "resume" && call.prefer !== "webrtc") call.via = call.lastVia = "websocket";
-    sock.send(JSON.stringify({ ...command, device: deviceId(), media: call.prefer === "webrtc" ? "webrtc" : "" }));
+    sock.send(JSON.stringify({ ...command, device: deviceId(), media: call.prefer === "webrtc" ? "webrtc" : "", hidden: document.visibilityState !== "visible" }));
     sessionStorage.setItem("call", "1");
   };
   sock.onmessage = (e) => {
@@ -263,9 +263,12 @@ async function resume() {
 }
 let resuming = false;
 
-// Coming back to the page reconnects at once rather than at the next try.
+// The server tells the user's devices the call was picked up only while
+// its page is off screen. Coming back to the page reconnects at once rather
+// than at the next try.
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "visibility", hidden: document.visibilityState !== "visible" }));
     if (document.visibilityState !== "visible") return;
     if (!call.active) return;
     if (!ws) resume();
